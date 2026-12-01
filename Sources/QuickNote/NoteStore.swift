@@ -97,6 +97,8 @@ final class NoteStore {
     var pendingGroupNoteIDs: [UUID]?
     /// Group waiting for a new name (drives the rename prompt).
     var pendingRenameGroupID: UUID?
+    /// Set when a note is created from the main window: its editor puts the cursor in the title.
+    var focusTitleRequest: UUID?
     var query = ""
     var pendingDeleteID: UUID?
     /// Bumped by ⌘F so the sidebar can focus its search field.
@@ -262,6 +264,7 @@ final class NoteStore {
         if select {
             query = ""
             selectedID = note.id
+            focusTitleRequest = note.id
         }
         scheduleSave()
         return note.id

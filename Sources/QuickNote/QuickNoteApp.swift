@@ -25,6 +25,7 @@ struct QuickNoteApp: App {
 
     init() {
         TextSelectionStyle.install()
+        FieldEditingDismissal.install()
     }
 
     var body: some Scene {

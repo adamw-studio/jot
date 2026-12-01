@@ -2,34 +2,38 @@ import SwiftUI
 
 // MARK: - Main window
 
-/// Window layout: a quiet sidebar on the window background, and the editor as an inset card.
-/// Proportions follow the Search browser (searchbrowser.app): a narrow sidebar of single-line
-/// rows, controls beside the traffic lights, and a content card a few points in from the edges.
+/// Window layout from the Quick Notes Figma frame "Note Modal" (node 11-624): everything sits on
+/// a 12pt margin, the sidebar holds 254pt of content, and the editor is a bordered card.
 enum Layout {
-    /// Sidebar width: user-resizable by dragging its right edge (remembered between launches).
-    static let sidebarWidth: CGFloat = 240
-    static let sidebarWidthRange: ClosedRange<CGFloat> = 200...420
-    /// Row highlights sit 8pt in from the sidebar edges; text sits 8pt inside them (16pt line).
-    static let sidebarInset: CGFloat = 8
+    /// The window's outer margin: sidebar content, editor card and bottom toolbar all sit 12pt in.
+    static let margin: CGFloat = 12
+    /// Sidebar width including its 12pt margins on both sides (254pt of content by default).
+    /// User-resizable by dragging its right edge; remembered between launches.
+    static let sidebarWidth: CGFloat = 278
+    static let sidebarWidthRange: ClosedRange<CGFloat> = 220...440
+    /// Sidebar content starts 47pt from the window top (below the traffic lights).
+    static let sidebarTop: CGFloat = 47
+    /// Search field to list.
+    static let searchGap: CGFloat = 12
+    /// List rows: 30pt tall, 8/4 padding, 8pt corners, 5pt apart.
+    static let rowHeight: CGFloat = 30
     static let rowPadding: CGFloat = 8
-    static let rowHeight: CGFloat = 28
-    static let rowRadius: CGFloat = 7
-    /// Gap between the editor card and the window edges, and its corner radius.
-    static let cardInset: CGFloat = 8
+    static let rowRadius: CGFloat = 8
+    static let rowSpacing: CGFloat = 5
+    /// Editor card: 10pt corners, 16pt inner padding (15pt + its 1pt border).
     static let cardRadius: CGFloat = 10
-    /// Padding inside the editor card.
-    static let cardPadding: CGFloat = 32
-    /// Top inset when there's no title bar (full screen).
-    static let windowMargin: CGFloat = 20
-    /// Below the title bar (which holds the native traffic lights).
-    static let belowTitleBar: CGFloat = 8
-    /// Every icon button in the app: one compact size, glyph size and hover shape.
+    static let cardPadding: CGFloat = 16
+    /// Editor: header row → 16 → title → 8 → body.
+    static let headerToTitle: CGFloat = 16
+    static let titleToBody: CGFloat = 8
+    /// Every icon button: 24pt, 16pt icon (4pt padding), 8pt corners, 8pt apart.
     static let iconButton: CGFloat = 24
-    static let iconGlyph: CGFloat = 13
-    static let iconRadius: CGFloat = 6
-    static let iconSpacing: CGFloat = 2
-    /// Reading width for the note text; only matters on wide or full-screen windows.
-    static let editorMaxWidth: CGFloat = 680
+    static let iconGlyph: CGFloat = 14
+    static let iconRadius: CGFloat = 8
+    static let iconSpacing: CGFloat = 8
+    /// Reading width for the editor column; the design's column is 718pt, so this only caps
+    /// very wide and full-screen windows.
+    static let editorMaxWidth: CGFloat = 760
 }
 
 struct ContentView: View {
@@ -47,30 +51,29 @@ struct ContentView: View {
             // The top safe area is the native title bar; it's 0 in full screen.
             let titleBar = proxy.safeAreaInsets.top
             HStack(spacing: 0) {
-                SidebarView()
-                    .padding(.top, titleBar + (titleBar > 0 ? Layout.belowTitleBar : Layout.windowMargin))
-                    .frame(width: sidebarWidth)
-                    .overlay(alignment: .bottomLeading) {
-                        // +2 puts the icon glyphs on the same column as the search magnifier.
-                        SidebarToolbar()
-                            .padding(.leading, Layout.sidebarInset + 2)
-                            .padding(.bottom, Layout.sidebarInset)
-                    }
+                VStack(spacing: 0) {
+                    SidebarView()
+                    SidebarToolbar()
+                }
+                .padding(.top, titleBar > 0 ? Layout.sidebarTop : Layout.margin)
+                .padding([.horizontal, .bottom], Layout.margin)
+                .frame(width: sidebarWidth)
 
                 EditorCard()
-                    .padding([.top, .trailing, .bottom], Layout.cardInset)
+                    .padding([.top, .trailing, .bottom], Layout.margin)
             }
             .overlay(alignment: .topLeading) {
                 SidebarResizeHandle(width: $storedSidebarWidth)
-                    .offset(x: sidebarWidth - SidebarResizeHandle.hitWidth / 2 - 2)
-                    .padding(.vertical, Layout.cardInset)
+                    .offset(x: sidebarWidth - SidebarResizeHandle.hitWidth / 2 - Layout.margin / 2)
+                    .padding(.vertical, Layout.margin)
             }
             .ignoresSafeArea()
         }
+        .background(FocusGuard())
         .background {
             // Clicking empty space ends text editing, as in native apps (AppKit keeps a text field
             // focused through clicks on non-focusable areas otherwise).
-            SidebarMaterial()
+            Tokens.bgSecondary
                 .overlay(Color.clear.contentShape(Rectangle()).onTapGesture {
                     NSApp.keyWindow?.makeFirstResponder(nil)
                 })
@@ -167,24 +170,23 @@ struct SidebarResizeHandle: View {
     }
 }
 
-/// Settings, new note and sort in one row at the bottom of the sidebar. Its left edge lines up
-/// with the note rows' highlight, so icons and rows share one column.
+/// The sidebar's bottom row, on the same 12pt margins as everything else.
 struct SidebarToolbar: View {
     @Environment(NoteStore.self) private var store
 
     var body: some View {
+        // Figma: settings on the left; sort and new note on the right.
         HStack(spacing: Layout.iconSpacing) {
             SettingsButton()
-
+            Spacer(minLength: 0)
+            SortMenu()
             Button {
                 withAnimation(.snappy) { _ = store.createNote() }
             } label: {
-                Image(systemName: "square.and.pencil")
+                Image(systemName: "plus")
             }
             .buttonStyle(GhostIconButtonStyle())
             .help("New Note (⌘N)")
-
-            SortMenu()
         }
     }
 }
@@ -210,8 +212,7 @@ struct EditorCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(shape.fill(Tokens.bg))
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Tokens.cardBorder, lineWidth: 1))
-        .shadow(color: .black.opacity(0.04), radius: 2, y: 0.5)
+        .overlay(shape.strokeBorder(Tokens.border, lineWidth: 1))
     }
 }
 
@@ -298,18 +299,18 @@ struct SidebarView: View {
         @Bindable var store = store
         let notes = store.visibleNotes
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Layout.searchGap) {
             SearchField(text: $store.query, focused: $searchFocused)
 
             ScrollView {
                 if !store.groups.isEmpty {
                     GroupGrid()
-                        .padding(.bottom, 10)
+                        .padding(.bottom, Layout.searchGap)
                 }
                 if let group = store.group(store.activeGroupID) {
                     ActiveGroupHeader(group: group, count: notes.count)
                 }
-                LazyVStack(spacing: 2) {
+                LazyVStack(spacing: Layout.rowSpacing) {
                     ForEach(notes) { note in
                         NoteRow(note: note, selected: store.selection.contains(note.id))
                             .onTapGesture {
@@ -320,7 +321,7 @@ struct SidebarView: View {
                             .contextMenu { NoteContextMenu(note: note) }
                     }
                 }
-                .padding(.bottom, 40) // last row can scroll clear of the bottom toolbar
+                .padding(.bottom, Layout.margin)
                 .animation(.snappy, value: notes.map(\.id))
             }
             .scrollIndicators(.never)
@@ -334,8 +335,10 @@ struct SidebarView: View {
                 }
             }
         }
-        .padding(.horizontal, Layout.sidebarInset)
-        .onChange(of: store.searchRequest) { searchFocused = true }
+        .onChange(of: store.searchRequest) {
+            FieldEditingDismissal.allowFocus()
+            searchFocused = true
+        }
     }
 }
 
@@ -485,11 +488,12 @@ struct SearchField: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Tokens.spacer2) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(Tokens.textTertiary)
-            TextField("", text: $text, prompt: Text("Search").foregroundStyle(Tokens.textTertiary))
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(Tokens.textSecondary)
+                .frame(width: 16, height: 16)
+            TextField("", text: $text, prompt: Text("Search").foregroundStyle(Tokens.textSecondary))
                 .textFieldStyle(.plain)
                 .font(.listTitle)
                 .foregroundStyle(Tokens.text)
@@ -513,10 +517,10 @@ struct SearchField: View {
         .padding(.horizontal, Layout.rowPadding)
         .frame(height: Layout.rowHeight)
         .background(
-            Capsule(style: .circular)
+            RoundedRectangle(cornerRadius: Layout.rowRadius, style: .continuous)
                 .fill(focused.wrappedValue ? Tokens.rowSelected : (hovering ? Tokens.rowHover : .clear))
         )
-        .contentShape(Capsule(style: .circular))
+        .contentShape(RoundedRectangle(cornerRadius: Layout.rowRadius, style: .continuous))
         .onHover { hovering = $0 }
         .onTapGesture { focused.wrappedValue = true } // whole pill is clickable, not just the text
         .animation(.easeOut(duration: 0.15), value: focused.wrappedValue)
@@ -547,8 +551,8 @@ struct SortMenu: View {
     }
 }
 
-/// Single-line row: title in secondary grey (primary when selected) with the date small and
-/// right-aligned; a soft rounded highlight marks the selection. No dividers.
+/// Single-line row (Figma list item): 30pt, 8pt padding and corners. Title and date in secondary
+/// grey; the selected row has a bg/tertiary fill and a medium-weight title in the default colour.
 struct NoteRow: View {
     let note: Note
     let selected: Bool
@@ -557,7 +561,7 @@ struct NoteRow: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(note.displayTitle)
-                .font(.listTitle)
+                .font(selected ? .bodyStrong : .listTitle)
                 .foregroundStyle(selected ? Tokens.text : Tokens.textSecondary)
                 .lineLimit(1)
             Spacer(minLength: 8)
@@ -569,8 +573,8 @@ struct NoteRow: View {
                     .help("Pinned")
             }
             Text(note.modified.listStamp)
-                .font(.listMeta)
-                .foregroundStyle(Tokens.textTertiary)
+                .font(.listTitle)
+                .foregroundStyle(Tokens.textSecondary)
                 .lineLimit(1)
                 .fixedSize()
         }
@@ -599,25 +603,13 @@ struct EditorView: View {
     var body: some View {
         if let note = store.note(id) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: Layout.iconSpacing) {
-                    // heading/large: 24 / 32
-                    TextField("", text: binding(\.title))
-                        .textFieldStyle(.plain)
-                        .font(.headingLarge)
-                        .tracking(-0.72)
-                        .foregroundStyle(Tokens.text)
-                        .focused($focus, equals: .title)
-                        .onSubmit { focus = .body }
-                        .frame(height: 32)
-                        .overlay(alignment: .leading) {
-                            if note.title.isEmpty {
-                                Text("Untitled")
-                                    .font(.headingLarge)
-                                    .tracking(-0.72)
-                                    .foregroundStyle(Tokens.textTertiary)
-                                    .allowsHitTesting(false)
-                            }
-                        }
+                // Header row (24pt): edited date on the left, note actions on the right.
+                HStack(spacing: Layout.iconSpacing) {
+                    Text("Edited " + note.modified.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                        .font(.bodyRegular)
+                        .foregroundStyle(Tokens.textTertiary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
 
                     Button {
                         withAnimation(.snappy) { store.togglePin(id) }
@@ -649,15 +641,19 @@ struct EditorView: View {
                     .buttonStyle(GhostIconButtonStyle())
                     .help("Delete note (⌥⌘⌫)")
                 }
+                .frame(height: Layout.iconButton)
 
-                Text(note.modified.formatted(date: .long, time: .shortened))
-                    .font(.listTitle)
-                    .foregroundStyle(Tokens.textTertiary)
-                    .padding(.top, 4)
-
-                Tokens.separator
-                    .frame(height: 1)
-                    .padding(.top, 20)
+                // heading/large: 24 / 32. An untitled note shows "Untitled" in grey as editable
+                // text with the cursor after it; typing replaces it (see `titleBinding`).
+                TextField("", text: titleBinding)
+                    .textFieldStyle(.plain)
+                    .font(.headingLarge)
+                    .tracking(-0.72)
+                    .foregroundStyle(note.title.isEmpty ? Tokens.textSecondary : Tokens.text)
+                    .focused($focus, equals: .title)
+                    .onSubmit { focus = .body }
+                    .frame(height: 32)
+                    .padding(.top, Layout.headerToTitle)
 
                 // body/large/regular: 13 / 22
                 TextEditor(text: binding(\.body))
@@ -676,15 +672,84 @@ struct EditorView: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                    .padding(.top, 20)
+                    // 22pt body lines put the first glyph line 3pt below the line box top.
+                    .padding(.top, Layout.titleToBody + Tokens.bodyLineSpacing / 2)
             }
             .frame(maxWidth: Layout.editorMaxWidth, maxHeight: .infinity, alignment: .topLeading)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(.horizontal, Layout.cardPadding)
-            .padding(.top, 28)
-            .padding(.bottom, 12)
-            .onAppear {
-                if note.title.isEmpty && note.body.isEmpty { focus = .title }
+            .padding(Layout.cardPadding)
+            .onAppear(perform: focusTitleIfRequested)
+            .onChange(of: store.focusTitleRequest) { focusTitleIfRequested() }
+        }
+    }
+
+    static let defaultTitle = "Untitled"
+
+    /// The title as shown in the field. An empty title displays as "Untitled"; while it does,
+    /// typing after it replaces it, deleting from it clears it, and replacing it outright (say,
+    /// after select-all) keeps just what was typed. "Untitled" itself is never saved as a title.
+    private var titleBinding: Binding<String> {
+        Binding(
+            get: {
+                let title = store.note(id)?.title ?? ""
+                return title.isEmpty ? Self.defaultTitle : title
+            },
+            set: { value in
+                let isDefault = store.note(id)?.title.isEmpty ?? true
+                let newTitle = isDefault ? Self.replacingDefaultTitle(with: value) : value
+                store.edit(id) { $0.title = newTitle }
+                if newTitle != value || (newTitle.isEmpty && !isDefault) {
+                    // SwiftUI doesn't refresh a field while it's being edited, so show the
+                    // replacement (or "Untitled" again, when cleared) in the field editor directly.
+                    Self.showInFieldEditor(newTitle.isEmpty ? Self.defaultTitle : newTitle, replacing: value)
+                }
+            }
+        )
+    }
+
+    private static func showInFieldEditor(_ text: String, replacing old: String) {
+        DispatchQueue.main.async {
+            let editor = NSApp.windows.lazy
+                .compactMap { $0.firstResponder as? NSTextView }
+                .first { $0.isFieldEditor && $0.string == old }
+            guard let editor else { return }
+            editor.string = text
+            let end = (text as NSString).length
+            // Cleared back to "Untitled": cursor after it, as for a new note.
+            editor.setSelectedRange(NSRange(location: end, length: 0))
+        }
+    }
+
+    /// What an edit of the displayed "Untitled" means. Text inserted anywhere in it (wherever the
+    /// cursor was) becomes the whole title; a single deleted character clears it; anything else
+    /// (e.g. select-all then typing) is taken as typed.
+    static func replacingDefaultTitle(with value: String) -> String {
+        if value == defaultTitle { return "" }   // the field writing back what it shows: no change
+        let d = Array(defaultTitle), v = Array(value)
+        let maxShared = min(d.count, v.count)
+        var prefix = 0
+        while prefix < maxShared && v[prefix] == d[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < maxShared - prefix && v[v.count - 1 - suffix] == d[d.count - 1 - suffix] { suffix += 1 }
+        if v.count > d.count, prefix + suffix == d.count {
+            return String(v[prefix..<(v.count - suffix)])   // inserted into "Untitled"
+        }
+        if v.count == d.count - 1, prefix + suffix == v.count {
+            return ""                                        // one character deleted
+        }
+        return value
+    }
+
+    /// For a freshly created note: focus the title and put the cursor at the end of its text.
+    private func focusTitleIfRequested() {
+        guard store.focusTitleRequest == id else { return }
+        store.focusTitleRequest = nil
+        FieldEditingDismissal.allowFocus()
+        focus = .title
+        DispatchQueue.main.async {
+            // The field editor selects everything on focus; collapse that to a cursor at the end.
+            if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isFieldEditor {
+                editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
             }
         }
     }

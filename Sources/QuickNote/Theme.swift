@@ -45,15 +45,13 @@ enum Tokens {
     static let focus = Color(nsColor: .systemGray)
 
     // Sidebar list on the translucent sidebar material.
-    static let rowSelected = Color(light: rgb(0x000000, 0.06), dark: rgb(0xFFFFFF, 0.09))
-    static let rowHover = Color(light: rgb(0x000000, 0.03), dark: rgb(0xFFFFFF, 0.045))
+    static let rowSelected = Color(light: rgb(0xE6E6E6), dark: rgb(0x3A3A3A))      // ✦/bg/default/tertiary
+    static let rowHover = Color(light: rgb(0xEDEDED), dark: rgb(0x333333))
     static let separator = Color(light: rgb(0x000000, 0.08), dark: rgb(0xFFFFFF, 0.08))
     // Group tiles in the sidebar grid.
     static let tile = Color(light: rgb(0x000000, 0.045), dark: rgb(0xFFFFFF, 0.06))
     static let tileHover = Color(light: rgb(0x000000, 0.07), dark: rgb(0xFFFFFF, 0.09))
     static let tileActive = Color(light: rgb(0x000000, 0.11), dark: rgb(0xFFFFFF, 0.14))
-    /// Card edge: none in light mode (white on grey reads on its own), a faint edge in dark.
-    static let cardBorder = Color(light: rgb(0x000000, 0.0), dark: rgb(0xFFFFFF, 0.06))
 
     /// Text selection highlight: a light neutral wash rather than the strong tint-derived grey.
     static let selection = NSColor(name: nil) { appearance in
@@ -104,19 +102,6 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
     }
 
     @MainActor func apply() { NSApp.appearance = nsAppearance }
-}
-
-/// The window's translucent sidebar surface (desktop shows through, like Finder/Notes sidebars).
-struct SidebarMaterial: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .sidebar
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
 /// One colour per group, assigned in order (like app icons in a launcher grid).
@@ -173,6 +158,72 @@ enum TextSelectionStyle {
     static func apply(to textView: NSTextView) {
         if (textView.selectedTextAttributes[.backgroundColor] as? NSColor) !== Tokens.selection {
             textView.selectedTextAttributes = [.backgroundColor: Tokens.selection]
+        }
+    }
+}
+
+// MARK: - Ending text-field editing
+
+/// AppKit keeps a text field focused when you click somewhere that can't take focus (an empty
+/// list, a card background). This ends editing of the search or title field on any mouse-down
+/// outside the field being edited, as people expect. Clicks inside the field keep it active.
+@MainActor
+enum FieldEditingDismissal {
+    private static var monitor: Any?
+    /// When the person last clicked or pressed a key (or ⌘F asked for search). Focus that a text
+    /// view gains without a recent intent like this was handed out by SwiftUI on its own.
+    private(set) static var lastIntent = Date.distantPast
+
+    static func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { event in
+            MainActor.assumeIsolated {
+                lastIntent = Date()
+                if event.type != .keyDown { handle(event) }
+            }
+            return event
+        }
+    }
+
+    /// Mark a programmatic focus request as intended (⌘F from the menu, which no click precedes).
+    static func allowFocus() { lastIntent = Date() }
+
+    static var focusIsIntended: Bool { Date().timeIntervalSince(lastIntent) < 0.6 }
+
+    static func handle(_ event: NSEvent) {
+        guard let window = event.window,
+              let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+              let field = editor.delegate as? NSTextField,
+              let content = window.contentView
+        else { return }
+        let hit = content.hitTest(event.locationInWindow) // contentView's superview uses window coordinates
+        if let hit, hit === editor || hit.isDescendant(of: field) { return }
+        window.makeFirstResponder(nil)
+    }
+}
+
+/// Watches the main window's first responder. SwiftUI re-focuses the first text field it finds
+/// whenever the view tree changes (opening or creating a note); if a text view gains focus
+/// without a click or key press just before, focus goes back to the window, so editing only
+/// ever starts when the person asks for it.
+struct FocusGuard: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Watcher() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    final class Watcher: NSView {
+        private var observation: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observation = window?.observe(\.firstResponder, options: [.new]) { window, _ in
+                MainActor.assumeIsolated {
+                    guard window.firstResponder is NSTextView, !FieldEditingDismissal.focusIsIntended else { return }
+                    let unwanted = window.firstResponder
+                    DispatchQueue.main.async {
+                        if window.firstResponder === unwanted { window.makeFirstResponder(nil) }
+                    }
+                }
+            }
         }
     }
 }
