@@ -13,283 +13,292 @@ extension Color {
     }
 }
 
-enum Theme {
-    static let ink = Color.white
-    static let inkSecondary = Color.white.opacity(0.66)
-    static let inkTertiary = Color.white.opacity(0.46)
-    static let hairline = Color.white.opacity(0.34)
+extension Color {
+    /// A colour that resolves per appearance, so every view follows the light/dark setting.
+    init(light: NSColor, dark: NSColor) {
+        self.init(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        })
+    }
 }
 
-enum Palette {
-    /// Sky → lavender → peach, like late-afternoon light through frosted glass.
-    static let mesh: [Color] = [
-        Color(hex: 0x3B8EDB), Color(hex: 0x62A9EA), Color(hex: 0xB9C0EE),
-        Color(hex: 0x4C88D0), Color(hex: 0x93A6DC), Color(hex: 0xB8B4E2),
-        Color(hex: 0x7D86CA), Color(hex: 0xC6A4BC), Color(hex: 0xE2B2A8),
+private func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+    NSColor(
+        srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+        green: CGFloat((hex >> 8) & 0xFF) / 255,
+        blue: CGFloat(hex & 0xFF) / 255,
+        alpha: alpha
+    )
+}
+
+/// Design tokens from the Quick Notes Figma file (variables on the "Note Modal" frame).
+/// Light values are Figma's; the file has no dark mode, so dark values mirror the same roles.
+enum Tokens {
+    static let bg = Color(light: rgb(0xFFFFFF), dark: rgb(0x1E1E1E))                    // ✦/bg/default/default
+    static let bgSecondary = Color(light: rgb(0xF5F5F5), dark: rgb(0x2C2C2C))           // ✦/bg/default/secondary
+    static let border = Color(light: rgb(0xE6E6E6), dark: rgb(0x3A3A3A))                // ✦/border/default/default
+    static let text = Color(light: rgb(0x000000, 0.9), dark: rgb(0xFFFFFF, 0.9))        // ✦/text/default/default
+    static let textSecondary = Color(light: rgb(0x000000, 0.5), dark: rgb(0xFFFFFF, 0.55)) // ✦/text/default/secondary
+    static let textTertiary = Color(light: rgb(0x000000, 0.3), dark: rgb(0xFFFFFF, 0.35))  // ✦/text/default/tertiary
+    static let iconSecondary = Color(light: rgb(0x000000, 0.5), dark: rgb(0xFFFFFF, 0.55)) // ✦/icon/default/secondary
+    /// Focus indication: neutral system grey (adapts to light/dark), used for the border and ring.
+    static let focus = Color(nsColor: .systemGray)
+
+    // Sidebar list on the translucent sidebar material.
+    static let rowSelected = Color(light: rgb(0x000000, 0.06), dark: rgb(0xFFFFFF, 0.09))
+    static let rowHover = Color(light: rgb(0x000000, 0.03), dark: rgb(0xFFFFFF, 0.045))
+    static let separator = Color(light: rgb(0x000000, 0.08), dark: rgb(0xFFFFFF, 0.08))
+    // Group tiles in the sidebar grid.
+    static let tile = Color(light: rgb(0x000000, 0.045), dark: rgb(0xFFFFFF, 0.06))
+    static let tileHover = Color(light: rgb(0x000000, 0.07), dark: rgb(0xFFFFFF, 0.09))
+    static let tileActive = Color(light: rgb(0x000000, 0.11), dark: rgb(0xFFFFFF, 0.14))
+    /// Card edge: none in light mode (white on grey reads on its own), a faint edge in dark.
+    static let cardBorder = Color(light: rgb(0x000000, 0.0), dark: rgb(0xFFFFFF, 0.06))
+
+    /// Text selection highlight: a light neutral wash rather than the strong tint-derived grey.
+    static let selection = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.16)
+            : NSColor(white: 0, alpha: 0.1)
+    }
+
+    static let spacer2: CGFloat = 4                     // Spacers/spacer-2
+    static let spacer3: CGFloat = 8                     // Spacers/spacer-3
+    static let radiusL: CGFloat = 13                    // Radius/radius-l
+
+    /// body/large and heading/small use a 22pt line height on 13pt type.
+    static let bodyLineSpacing: CGFloat = 6
+}
+
+/// The app's theme setting. Applied app-wide through NSApp.appearance, so the main window,
+/// the menu bar popover, menus and dialogs all switch together.
+enum AppearanceMode: String, CaseIterable, Identifiable {
+    case light, dark, system
+
+    static let storageKey = "appearance"
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .light: "Light"
+        case .dark: "Dark"
+        case .system: "Match System"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .light: "sun.max"
+        case .dark: "moon"
+        case .system: "circle.lefthalf.filled"
+        }
+    }
+
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        case .system: nil
+        }
+    }
+
+    @MainActor func apply() { NSApp.appearance = nsAppearance }
+}
+
+/// The window's translucent sidebar surface (desktop shows through, like Finder/Notes sidebars).
+struct SidebarMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+/// One colour per group, assigned in order (like app icons in a launcher grid).
+enum GroupPalette {
+    static let colors: [Color] = [
+        Color(light: rgb(0x1C1C1E), dark: rgb(0x636366)), // graphite
+        Color(light: rgb(0x5B4CF5), dark: rgb(0x6C5EF7)), // indigo
+        Color(light: rgb(0x0A84FF), dark: rgb(0x2E95FF)), // blue
+        Color(light: rgb(0x30A46C), dark: rgb(0x3DB57A)), // green
+        Color(light: rgb(0xF76B15), dark: rgb(0xFF7B2E)), // orange
+        Color(light: rgb(0xE5484D), dark: rgb(0xEC5D62)), // red
+        Color(light: rgb(0x8E4EC6), dark: rgb(0x9D63D3)), // purple
+        Color(light: rgb(0xD6409F), dark: rgb(0xE055AE)), // pink
     ]
 
-    static let avatars: [(Color, Color)] = [
-        (Color(hex: 0xF6D2CC), Color(hex: 0xD9A0B4)), // peach rose
-        (Color(hex: 0xDCD8F7), Color(hex: 0x9F9BDE)), // lavender
-        (Color(hex: 0xCFE7FB), Color(hex: 0x76AEE6)), // sky
-        (Color(hex: 0xF5D3E4), Color(hex: 0xC98FC0)), // orchid
-        (Color(hex: 0xD4F1EA), Color(hex: 0x82C2C8)), // mint
-        (Color(hex: 0xF7E6CC), Color(hex: 0xDDAE8E)), // sand
-    ]
+    static func color(_ index: Int) -> Color { colors[index % colors.count] }
 }
 
-// MARK: - Background
-
-struct AuroraBackground: View {
-    var animated = true
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24, paused: !animated)) { ctx in
-            let t = animated ? ctx.date.timeIntervalSinceReferenceDate : 0
-            MeshGradient(width: 3, height: 3, points: Self.points(t), colors: Palette.mesh)
-        }
-        .overlay(GrainOverlay())
-    }
-
-    static func points(_ t: Double) -> [SIMD2<Float>] {
-        let s = Float(sin(t * 0.17)), c = Float(cos(t * 0.11)), s2 = Float(sin(t * 0.07 + 1))
-        return [
-            [0, 0], [0.5 + 0.10 * s, 0], [1, 0],
-            [0, 0.5 + 0.12 * c], [0.45 + 0.14 * c, 0.5 + 0.12 * s2], [1, 0.5 - 0.10 * s],
-            [0, 1], [0.55 - 0.12 * s2, 1], [1, 1],
-        ]
-    }
+extension Font {
+    // Figma specifies Inter at weight 550 / 450; SF Pro at medium / regular is the closest system match.
+    static let headingSmall = Font.system(size: 13, weight: .medium)   // heading/small
+    static let headingLarge = Font.system(size: 24, weight: .medium)   // heading/large
+    static let bodyStrong = Font.system(size: 13, weight: .medium)     // body/large/strong
+    static let bodyRegular = Font.system(size: 13, weight: .regular)   // body/large/regular
+    static let listTitle = Font.system(size: 13, weight: .regular)
+    static let listMeta = Font.system(size: 11, weight: .regular)
 }
-
-/// Film-grain noise, tiled. Gives the gradient the matte, printed feel of the reference.
-struct GrainOverlay: View {
-    var opacity = 0.09
-
-    var body: some View {
-        Image(nsImage: Self.noise)
-            .resizable(resizingMode: .tile)
-            .opacity(opacity)
-            .blendMode(.overlay)
-            .allowsHitTesting(false)
-    }
-
-    static let noise: NSImage = {
-        let size = 220
-        var bytes = [UInt8](repeating: 255, count: size * size * 4)
-        for i in stride(from: 0, to: bytes.count, by: 4) {
-            let v = UInt8.random(in: 0...255)
-            bytes[i] = v; bytes[i + 1] = v; bytes[i + 2] = v
-        }
-        let provider = CGDataProvider(data: Data(bytes) as CFData)!
-        let cg = CGImage(
-            width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
-        )!
-        return NSImage(cgImage: cg, size: NSSize(width: size / 2, height: size / 2))
-    }()
-}
-
-// MARK: - Glass
 
 extension View {
-    /// Frosted pill / circle / card: translucent white fill with a light-catching rim.
-    func glass<S: InsettableShape>(_ shape: S, fill: Double = 0.12) -> some View {
-        background(shape.fill(Color.white.opacity(fill)))
-            .overlay(
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [.white.opacity(0.55), .white.opacity(0.18)],
-                        startPoint: .top, endPoint: .bottom
-                    ),
-                    lineWidth: 1
-                )
-            )
-    }
-
     func hairline(_ edge: Alignment) -> some View {
-        overlay(alignment: edge) { Theme.hairline.frame(height: 1) }
+        overlay(alignment: edge) { Tokens.border.frame(height: 1) }
     }
 }
 
-struct GlassButtonStyle: ButtonStyle {
+// MARK: - Text selection
+
+/// SwiftUI has no API for selection colour, so this sets it on the AppKit text views underneath
+/// (note body, title and search field editors, the menu bar popover) whenever a selection changes.
+@MainActor
+enum TextSelectionStyle {
+    private static var observer: NSObjectProtocol?
+
+    static func install() {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: NSTextView.didChangeSelectionNotification, object: nil, queue: .main
+        ) { note in
+            MainActor.assumeIsolated {
+                if let textView = note.object as? NSTextView { apply(to: textView) }
+            }
+        }
+    }
+
+    static func apply(to textView: NSTextView) {
+        if (textView.selectedTextAttributes[.backgroundColor] as? NSColor) !== Tokens.selection {
+            textView.selectedTextAttributes = [.backgroundColor: Tokens.selection]
+        }
+    }
+}
+
+// MARK: - Buttons
+
+/// Outlined, fully rounded control: 30pt circle for icons, or a 30pt-tall capsule for text.
+struct OutlineButtonStyle: ButtonStyle {
     enum Shape { case circle, capsule }
-    var shape: Shape = .capsule
-    var size: CGFloat = 44
+    var shape: Shape = .circle
 
     func makeBody(configuration: Configuration) -> some View {
-        GlassButtonBody(configuration: configuration, shape: shape, size: size)
+        OutlineButtonBody(configuration: configuration, shape: shape)
     }
 }
 
-private struct GlassButtonBody: View {
+private struct OutlineButtonBody: View {
     let configuration: ButtonStyleConfiguration
-    let shape: GlassButtonStyle.Shape
-    let size: CGFloat
+    let shape: OutlineButtonStyle.Shape
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        let fill = configuration.isPressed ? 0.26 : (hovering ? 0.19 : 0.12)
+        let fill = configuration.isPressed ? Tokens.border : (hovering ? Tokens.bgSecondary : Tokens.bg)
         Group {
             switch shape {
             case .circle:
                 configuration.label
-                    .font(.system(size: size * 0.36, weight: .medium))
-                    .frame(width: size, height: size)
-                    .glass(Circle(), fill: fill)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(Tokens.iconSecondary)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(fill))
+                    .overlay(Circle().strokeBorder(Tokens.border, lineWidth: 1))
             case .capsule:
                 configuration.label
-                    .font(.system(size: size * 0.36, weight: .regular))
-                    .padding(.horizontal, size * 0.55)
-                    .frame(height: size)
-                    .glass(Capsule(), fill: fill)
+                    .font(.bodyRegular)
+                    .foregroundStyle(Tokens.text)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Capsule(style: .circular).fill(fill))
+                    .overlay(Capsule(style: .circular).strokeBorder(Tokens.border, lineWidth: 1))
             }
         }
-        .foregroundStyle(.white)
-        .opacity(isEnabled ? 1 : 0.45)
+        .opacity(isEnabled ? 1 : 0.4)
         .contentShape(Rectangle())
-        .scaleEffect(configuration.isPressed ? 0.96 : 1)
-        .animation(.easeOut(duration: 0.16), value: hovering)
-        .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .onHover { hovering = $0 }
-    }
-}
-
-// MARK: - Orb mark
-
-/// Line-art orb: a circle, a wobbling inner outline, and petals curling out from the centre.
-struct OrbMark: View {
-    var lineWidth: CGFloat = 1.5
-    var fill: Double = 0.16
-    var animated = true
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !animated)) { ctx in
-            OrbCanvas(t: animated ? ctx.date.timeIntervalSinceReferenceDate : 2, lineWidth: lineWidth, fill: fill)
-        }
-    }
-}
-
-struct OrbCanvas: View {
-    var t: Double
-    var lineWidth: CGFloat
-    var fill: Double
-
-    var body: some View {
-        Canvas { g, size in
-            let r = min(size.width, size.height) / 2 - lineWidth
-            let c = CGPoint(x: size.width / 2, y: size.height / 2)
-            let style = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-
-            let circle = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
-            g.fill(circle, with: .color(.white.opacity(fill)))
-
-            var blob = Path()
-            let steps = 160
-            for i in 0...steps {
-                let th: Double = Double(i) / Double(steps) * 2 * .pi
-                let w1: Double = 0.065 * sin(5 * th + t * 0.5)
-                let w2: Double = 0.025 * sin(3 * th - t * 0.8)
-                let rr: CGFloat = r * CGFloat(min(1, 0.915 + w1 + w2))
-                let p = CGPoint(x: c.x + rr * CGFloat(cos(th)), y: c.y + rr * CGFloat(sin(th)))
-                i == 0 ? blob.move(to: p) : blob.addLine(to: p)
-            }
-            blob.closeSubpath()
-            g.fill(blob, with: .color(.white.opacity(fill * 0.7)))
-
-            var petals = Path()
-            let spin = t * 0.12
-            for k in 0..<5 {
-                let a: Double = Double(k) / 5 * 2 * .pi + spin
-                let bend: Double = 0.62 + 0.12 * sin(t * 0.6 + Double(k) * 1.3)
-                let reach: CGFloat = r * CGFloat(0.93 + 0.05 * sin(t * 0.4 + Double(k)))
-                let inner: CGFloat = r * 0.62
-                let end = CGPoint(x: c.x + reach * CGFloat(cos(a)), y: c.y + reach * CGFloat(sin(a)))
-                let ctrl = CGPoint(x: c.x + inner * CGFloat(cos(a + bend)), y: c.y + inner * CGFloat(sin(a + bend)))
-                petals.move(to: c)
-                petals.addQuadCurve(to: end, control: ctrl)
-            }
-
-            g.stroke(blob, with: .color(.white.opacity(0.95)), style: style)
-            g.stroke(petals, with: .color(.white.opacity(0.95)), style: style)
-            g.stroke(circle, with: .color(.white), style: style)
-        }
-    }
-}
-
-// MARK: - Avatar
-
-struct NoteAvatar: View {
-    let note: Note
-    var size: CGFloat = 36
-
-    var body: some View {
-        let pair = Palette.avatars[note.tint % Palette.avatars.count]
-        Circle()
-            .fill(LinearGradient(colors: [pair.0, pair.1], startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1))
-            .overlay(
-                Text(note.initial)
-                    .font(.system(size: size * 0.42, weight: .regular))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.12), radius: 1, y: 0.5)
-            )
-            .frame(width: size, height: size)
     }
 }
 
 // MARK: - App icon
 
-struct AppIconView: View {
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 186, style: .continuous)
-                .fill(MeshGradient(width: 3, height: 3, points: AuroraBackground.points(4), colors: Palette.mesh))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 186, style: .continuous)
-                        .strokeBorder(.white.opacity(0.35), lineWidth: 4)
-                )
-            OrbCanvas(t: 2, lineWidth: 18, fill: 0.16)
-                .frame(width: 540, height: 540)
+/// Renders the app icon from the Figma "Beam - Logo" SVG (Assets/AppIcon.svg) onto Apple's
+/// macOS icon grid: the tile fills 824×824 centred on a 1024×1024 canvas, with a soft drop shadow
+/// below it. The SVG is drawn as a vector, so every size in the .icns stays crisp.
+@MainActor
+enum IconRenderer {
+    static func render(svg svgPath: String, to path: String) {
+        guard let svg = NSImage(contentsOfFile: svgPath), svg.isValid else {
+            fail("could not load \(svgPath)")
         }
-        .frame(width: 824, height: 824)
-        .shadow(color: .black.opacity(0.25), radius: 20, y: 10)
-        .frame(width: 1024, height: 1024)
+        let canvas = 1024
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: canvas, pixelsHigh: canvas,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ), let context = NSGraphicsContext(bitmapImageRep: rep) else {
+            fail("could not create bitmap")
+        }
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        let tile = NSRect(x: 100, y: 100, width: 824, height: 824)
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.22)
+        shadow.shadowBlurRadius = 20
+        shadow.shadowOffset = NSSize(width: 0, height: -10)
+        shadow.set()
+        svg.draw(in: tile, from: .zero, operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+
+        guard let png = rep.representation(using: .png, properties: [:]) else { fail("png encode failed") }
+        do { try png.write(to: URL(fileURLWithPath: path)) } catch { fail("write failed: \(error)") }
+    }
+
+    private static func fail(_ message: String) -> Never {
+        FileHandle.standardError.write("icon render: \(message)\n".data(using: .utf8)!)
+        exit(1)
     }
 }
 
-@MainActor
-enum IconRenderer {
-    static func render(to path: String) {
-        let renderer = ImageRenderer(content: AppIconView())
-        renderer.scale = 1
-        guard let cg = renderer.cgImage,
-              let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
-        else {
-            FileHandle.standardError.write("icon render failed\n".data(using: .utf8)!)
-            exit(1)
-        }
-        try? png.write(to: URL(fileURLWithPath: path))
-    }
-}
+// MARK: - Offscreen snapshot (dev aid)
 
 @MainActor
 enum Snapshot {
-    static func render(to path: String) {
+    static func render(to path: String, mode: AppearanceMode = .light, fullScreen: Bool = false, focusSearch: Bool = false) {
         _ = NSApplication.shared
-        let size = NSSize(width: 1040, height: 700)
+        UserDefaults.standard.set(mode.rawValue, forKey: AppearanceMode.storageKey)
+        mode.apply()
+        // Full screen can't be entered offscreen: render at a 16" MacBook Pro screen size instead.
+        let size = fullScreen ? NSSize(width: 1728, height: 1117) : NSSize(width: 1024, height: 690)
         let store = NoteStore()
         let host = NSHostingView(rootView: ContentView().environment(store))
         host.frame = NSRect(origin: .zero, size: size)
-        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        // Same chrome as the real window (hidden, transparent title bar over full-size content),
+        // rendered from the frame view so the traffic lights are included.
+        // Full screen has no title bar, so it's simulated with a borderless window at screen size.
+        let window = NSWindow(
+            contentRect: host.frame,
+            styleMask: fullScreen ? [.borderless] : [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false
+        )
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.contentView = host
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = mode.nsAppearance
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(1.0))
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
-        host.cacheDisplay(in: host.bounds, to: rep)
+        if focusSearch {
+            store.searchRequest &+= 1
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        }
+        let frameView = host.superview ?? host
+        frameView.layoutSubtreeIfNeeded()
+        guard let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { exit(1) }
+        frameView.cacheDisplay(in: frameView.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
 }

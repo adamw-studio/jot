@@ -12,8 +12,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/AppIcon.iconset
 cp "$BIN" "$APP/Contents/MacOS/QuickNote"
 cp Info.plist "$APP/Contents/Info.plist"
 
-# Render the orb icon with the app's own SwiftUI code, then pack it as .icns
-"$BIN" --render-icon build/icon-1024.png
+# Render the app icon from the Figma SVG onto the macOS icon grid, then pack it as .icns
+"$BIN" --render-icon Assets/AppIcon.svg build/icon-1024.png
 for s in 16 32 128 256 512; do
   sips -z $s $s build/icon-1024.png --out "build/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null
   d=$((s * 2))

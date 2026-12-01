@@ -4,15 +4,16 @@ import SwiftUI
 enum Entry {
     @MainActor
     static func main() {
-        // `QuickNote --render-icon out.png` renders the app icon (used by build.sh).
+        // `QuickNote --render-icon icon.svg out.png` renders the app icon (used by build.sh).
         let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--render-icon"), args.indices.contains(i + 1) {
-            IconRenderer.render(to: args[i + 1])
+        if let i = args.firstIndex(of: "--render-icon"), args.indices.contains(i + 2) {
+            IconRenderer.render(svg: args[i + 1], to: args[i + 2])
             return
         }
         // `QuickNote --snapshot out.png` renders the main window offscreen (for checking the UI).
         if let i = args.firstIndex(of: "--snapshot"), args.indices.contains(i + 1) {
-            Snapshot.render(to: args[i + 1])
+            let mode = args.contains("--dark") ? AppearanceMode.dark : .light
+            Snapshot.render(to: args[i + 1], mode: mode, fullScreen: args.contains("--fullscreen"), focusSearch: args.contains("--focus-search"))
             return
         }
         QuickNoteApp.main()
@@ -22,6 +23,10 @@ enum Entry {
 struct QuickNoteApp: App {
     @State private var store = NoteStore()
 
+    init() {
+        TextSelectionStyle.install()
+    }
+
     var body: some Scene {
         Window("Quick Notes", id: "main") {
             ContentView()
@@ -29,7 +34,7 @@ struct QuickNoteApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .windowBackgroundDragBehavior(.enabled)
-        .defaultSize(width: 1040, height: 700)
+        .defaultSize(width: 1024, height: 690)
         .commands { NoteCommands(store: store) }
 
         MenuBarExtra("Quick Note", systemImage: "circle.hexagongrid") {
