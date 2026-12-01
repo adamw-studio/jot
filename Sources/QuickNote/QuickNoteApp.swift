@@ -10,6 +10,11 @@ enum Entry {
             IconRenderer.render(svg: args[i + 1], to: args[i + 2])
             return
         }
+        // `QuickNote --snapshot-capture out.png [--dark]` renders the quick-capture view.
+        if let i = args.firstIndex(of: "--snapshot-capture"), args.indices.contains(i + 1) {
+            Snapshot.renderCapture(to: args[i + 1], mode: args.contains("--dark") ? .dark : .light)
+            return
+        }
         // `QuickNote --snapshot out.png` renders the main window offscreen (for checking the UI).
         if let i = args.firstIndex(of: "--snapshot"), args.indices.contains(i + 1) {
             let mode = args.contains("--dark") ? AppearanceMode.dark : .light
@@ -21,11 +26,18 @@ enum Entry {
 }
 
 struct QuickNoteApp: App {
-    @State private var store = NoteStore()
+    @State private var store: NoteStore
 
     init() {
+        let store = NoteStore()
+        _store = State(initialValue: store)
         TextSelectionStyle.install()
         FieldEditingDismissal.install()
+        // ⌃⌥N opens the capture panel from anywhere, with or without a window open.
+        CapturePanel.shared.store = store
+        GlobalHotKey.action = { CapturePanel.shared.toggle() }
+        let enabled = UserDefaults.standard.object(forKey: GlobalHotKey.storageKey) as? Bool ?? true
+        GlobalHotKey.setEnabled(enabled)
     }
 
     var body: some Scene {
@@ -38,11 +50,14 @@ struct QuickNoteApp: App {
         .defaultSize(width: 1024, height: 690)
         .commands { NoteCommands(store: store) }
 
-        MenuBarExtra("Quick Note", systemImage: "circle.hexagongrid") {
+        MenuBarExtra {
             QuickCaptureView()
                 .environment(store)
+        } label: {
+            Image(nsImage: MenuBarIcon.image)
         }
         .menuBarExtraStyle(.window)
+
     }
 }
 
@@ -88,9 +103,10 @@ struct NoteCommands: Commands {
 
             Divider()
 
-            Button("Delete Note…") { store.pendingDeleteID = store.selectedID }
+            let targets = store.deletionTargets
+            Button(targets.count > 1 ? "Delete \(targets.count) Notes…" : "Delete Note…") { store.pendingDeleteIDs = targets }
                 .keyboardShortcut(.delete, modifiers: [.command, .option])
-                .disabled(store.selectedID == nil)
+                .disabled(targets.isEmpty)
 
             Divider()
 

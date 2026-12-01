@@ -41,6 +41,13 @@ struct ContentView: View {
     @AppStorage(AppearanceMode.storageKey) private var appearance: AppearanceMode = .light
     @AppStorage("sidebarWidth") private var storedSidebarWidth: Double = Layout.sidebarWidth
     @State private var groupName = ""
+    @Environment(\.undoManager) private var undoManager
+
+    private var deleteDialogTitle: String {
+        let ids = store.pendingDeleteIDs ?? []
+        if ids.count == 1 { return "Delete “\(store.note(ids[0])?.displayTitle ?? "")”?" }
+        return "Delete \(ids.count) notes?"
+    }
 
     private var sidebarWidth: CGFloat {
         min(max(storedSidebarWidth, Layout.sidebarWidthRange.lowerBound), Layout.sidebarWidthRange.upperBound)
@@ -82,6 +89,7 @@ struct ContentView: View {
         .tint(Tokens.text)
         .frame(minWidth: 700, minHeight: 460)
         .onChange(of: appearance, initial: true) { appearance.apply() }
+        .modifier(ProvideOpenWindow())
         .alert("New Group", isPresented: Binding(
             get: { store.pendingGroupNoteIDs != nil },
             set: { if !$0 { store.pendingGroupNoteIDs = nil } }
@@ -114,21 +122,22 @@ struct ContentView: View {
         .onChange(of: store.pendingGroupNoteIDs) { groupName = "" }
         .onChange(of: store.pendingRenameGroupID) { groupName = store.group(store.pendingRenameGroupID)?.name ?? "" }
         .confirmationDialog(
-            "Delete “\(store.note(store.pendingDeleteID)?.displayTitle ?? "")”?",
+            deleteDialogTitle,
             isPresented: Binding(
-                get: { store.pendingDeleteID != nil },
-                set: { if !$0 { store.pendingDeleteID = nil } }
+                get: { store.pendingDeleteIDs != nil },
+                set: { if !$0 { store.pendingDeleteIDs = nil } }
             )
         ) {
-            Button("Delete Note", role: .destructive) {
-                if let id = store.pendingDeleteID {
-                    withAnimation(.snappy) { store.delete(id) }
+            Button((store.pendingDeleteIDs?.count ?? 0) > 1 ? "Delete Notes" : "Delete Note", role: .destructive) {
+                if let ids = store.pendingDeleteIDs {
+                    withAnimation(.snappy) { store.delete(ids, undoManager: undoManager) }
                 }
-                store.pendingDeleteID = nil
+                store.pendingDeleteIDs = nil
             }
         } message: {
-            Text("This can’t be undone.")
+            Text("You can undo this with ⌘Z.")
         }
+        .background(NoteListKeys())
     }
 }
 
@@ -227,13 +236,77 @@ struct MultiSelectionView: View {
                 .font(.headingLarge)
                 .tracking(-0.72)
                 .foregroundStyle(Tokens.text)
-            Button("Group Notes…") { store.pendingGroupNoteIDs = store.multiSelection }
-                .buttonStyle(OutlineButtonStyle(shape: .capsule))
-            Text("⇧-click selects a range · ⌘-click adds or removes a note")
+            HStack(spacing: Layout.iconSpacing) {
+                Button("Group Notes…") { store.pendingGroupNoteIDs = store.multiSelection }
+                    .buttonStyle(CompactButtonStyle(prominent: true))
+                Button("Delete…") { store.pendingDeleteIDs = store.multiSelection }
+                    .buttonStyle(CompactButtonStyle())
+            }
+            Text("⇧-click or ⇧↑↓ selects a range · ⌘-click adds or removes a note")
                 .font(.listMeta)
                 .foregroundStyle(Tokens.textTertiary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Hands this scene's `openWindow` to `MainWindow`, for reopening the main window from the panel.
+private struct ProvideOpenWindow: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+    func body(content: Content) -> some View {
+        content.onAppear { MainWindow.openAction = openWindow }
+    }
+}
+
+/// Keyboard control of the note list while no text is being edited: ↑/↓ move between notes
+/// (⇧ extends the selection), Delete / ⌦ asks to delete the selected note(s).
+struct NoteListKeys: NSViewRepresentable {
+    @Environment(NoteStore.self) private var store
+
+    func makeNSView(context: Context) -> Monitor {
+        let view = Monitor()
+        view.store = store
+        return view
+    }
+
+    func updateNSView(_ nsView: Monitor, context: Context) { nsView.store = store }
+
+    final class Monitor: NSView {
+        weak var store: NoteStore?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                MainActor.assumeIsolated { self?.handle(event) ?? false } ? nil : event
+            }
+        }
+
+        /// Returns true when the key was used.
+        private func handle(_ event: NSEvent) -> Bool {
+            guard let store, let window, event.window === window,
+                  !(window.firstResponder is NSTextView) // typing in a field or the note: leave keys alone
+            else { return false }
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                .subtracting([.numericPad, .function, .capsLock])
+            switch event.keyCode {
+            case 125, 126: // ↓ ↑
+                guard mods.isEmpty || mods == .shift else { return false }
+                withAnimation(.snappy) { store.moveSelection(by: event.keyCode == 125 ? 1 : -1, extend: mods == .shift) }
+                return true
+            case 51, 117: // Delete, ⌦
+                guard mods.isEmpty else { return false }
+                let targets = store.deletionTargets
+                guard !targets.isEmpty else { return false }
+                store.pendingDeleteIDs = targets
+                return true
+            default:
+                return false
+            }
+        }
     }
 }
 
@@ -242,6 +315,8 @@ struct MultiSelectionView: View {
 /// Gear icon that opens the appearance menu.
 struct SettingsButton: View {
     @AppStorage(AppearanceMode.storageKey) private var appearance: AppearanceMode = .light
+    @AppStorage(GlobalHotKey.storageKey) private var shortcutEnabled = true
+    @State private var launchAtLogin = LaunchAtLogin.isEnabled
 
     var body: some View {
         Menu {
@@ -251,6 +326,14 @@ struct SettingsButton: View {
                 }
             }
             .pickerStyle(.inline)
+
+            Divider()
+
+            Toggle("Quick Capture Shortcut (\(GlobalHotKey.display))", isOn: $shortcutEnabled)
+            Toggle("Launch at Login", isOn: Binding(
+                get: { launchAtLogin },
+                set: { launchAtLogin = LaunchAtLogin.set($0) }
+            ))
         } label: {
             Image(systemName: "gearshape")
         }
@@ -259,6 +342,8 @@ struct SettingsButton: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Settings")
+        .onChange(of: shortcutEnabled) { GlobalHotKey.setEnabled(shortcutEnabled) }
+        .onAppear { launchAtLogin = LaunchAtLogin.isEnabled }
     }
 }
 
@@ -373,8 +458,10 @@ struct NoteContextMenu: View {
             Button(note.pinned ? "Unpin" : "Pin") { withAnimation(.snappy) { store.togglePin(note.id) } }
             Button("Duplicate") { withAnimation(.snappy) { store.duplicate(note.id) } }
             Button("Copy Text") { store.copyToPasteboard(note.id) }
-            Divider()
-            Button("Delete…", role: .destructive) { store.pendingDeleteID = note.id }
+        }
+        Divider()
+        Button(multiple ? "Delete \(targets.count) Notes…" : "Delete…", role: .destructive) {
+            store.pendingDeleteIDs = targets
         }
     }
 }
@@ -595,10 +682,13 @@ struct NoteRow: View {
 struct EditorView: View {
     let id: UUID
     @Environment(NoteStore.self) private var store
-    @FocusState private var focus: Field?
+    /// Bumped to move the cursor into the title / the body.
+    @State private var titleFocusRequest = 0
+    @State private var bodyFocusRequest = 0
     @State private var copied = false
-
-    enum Field { case title, body }
+    /// Where the body's selection is (drives the format bar).
+    @State private var selectionRect: CGRect?
+    @State private var formatter = RichFormatter()
 
     var body: some View {
         if let note = store.note(id) {
@@ -634,7 +724,7 @@ struct EditorView: View {
                     .help("Copy note text (⇧⌘C)")
 
                     Button {
-                        store.pendingDeleteID = id
+                        store.pendingDeleteIDs = [id]
                     } label: {
                         Image(systemName: "trash")
                     }
@@ -645,25 +735,15 @@ struct EditorView: View {
 
                 // heading/large: 24 / 32. An untitled note shows "Untitled" in grey as editable
                 // text with the cursor after it; typing replaces it (see `titleBinding`).
-                TextField("", text: titleBinding)
-                    .textFieldStyle(.plain)
-                    .font(.headingLarge)
-                    .tracking(-0.72)
-                    .foregroundStyle(note.title.isEmpty ? Tokens.textSecondary : Tokens.text)
-                    .focused($focus, equals: .title)
-                    .onSubmit { focus = .body }
-                    .frame(height: 32)
+                TitleEditor(text: titleBinding, isDefault: note.title.isEmpty, focusRequest: titleFocusRequest) {
+                    bodyFocusRequest += 1
+                }
+                .frame(height: 32)
                     .padding(.top, Layout.headerToTitle)
 
                 // body/large/regular: 13 / 22
-                TextEditor(text: binding(\.body))
-                    .font(.bodyRegular)
-                    .lineSpacing(Tokens.bodyLineSpacing)
-                    .foregroundStyle(Tokens.text)
-                    .scrollContentBackground(.hidden)
-                    .scrollIndicators(.never)
-                    .focused($focus, equals: .body)
-                    .padding(.horizontal, -5) // cancel NSTextView's line-fragment padding so text aligns with the title
+                RichTextEditor(text: binding(\.body), focusRequest: bodyFocusRequest,
+                               formatter: formatter, selectionRect: $selectionRect)
                     .overlay(alignment: .topLeading) {
                         if note.body.isEmpty {
                             Text("Start writing...")
@@ -671,6 +751,16 @@ struct EditorView: View {
                                 .foregroundStyle(Tokens.textTertiary)
                                 .allowsHitTesting(false)
                         }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        GeometryReader { proxy in
+                            if let rect = selectionRect {
+                                FormatBar(formatter: formatter)
+                                    .offset(Self.formatBarOffset(for: rect, in: proxy.size))
+                                    .transition(.opacity)
+                            }
+                        }
+                        .animation(.easeOut(duration: 0.12), value: selectionRect == nil)
                     }
                     // 22pt body lines put the first glyph line 3pt below the line box top.
                     .padding(.top, Layout.titleToBody + Tokens.bodyLineSpacing / 2)
@@ -698,26 +788,21 @@ struct EditorView: View {
                 let isDefault = store.note(id)?.title.isEmpty ?? true
                 let newTitle = isDefault ? Self.replacingDefaultTitle(with: value) : value
                 store.edit(id) { $0.title = newTitle }
-                if newTitle != value || (newTitle.isEmpty && !isDefault) {
-                    // SwiftUI doesn't refresh a field while it's being edited, so show the
-                    // replacement (or "Untitled" again, when cleared) in the field editor directly.
-                    Self.showInFieldEditor(newTitle.isEmpty ? Self.defaultTitle : newTitle, replacing: value)
-                }
+                // The title view re-reads the binding and shows the result ("Untitled" again when
+                // cleared), cursor at the end.
             }
         )
     }
 
-    private static func showInFieldEditor(_ text: String, replacing old: String) {
-        DispatchQueue.main.async {
-            let editor = NSApp.windows.lazy
-                .compactMap { $0.firstResponder as? NSTextView }
-                .first { $0.isFieldEditor && $0.string == old }
-            guard let editor else { return }
-            editor.string = text
-            let end = (text as NSString).length
-            // Cleared back to "Untitled": cursor after it, as for a new note.
-            editor.setSelectedRange(NSRange(location: end, length: 0))
-        }
+    /// Centred above the selection and kept within the editor's width. It may rise over the title
+    /// (still inside the card); only near the very top of the card does it drop below the line.
+    static func formatBarOffset(for rect: CGRect, in size: CGSize) -> CGSize {
+        let bar = FormatBar.size
+        let x = min(max(rect.midX - bar.width / 2, 0), max(size.width - bar.width, 0))
+        let roomAboveEditor: CGFloat = 56   // title (32) + gaps, within the card
+        let above = rect.minY - bar.height - 6
+        let y = above >= -roomAboveEditor ? above : rect.maxY + 6
+        return CGSize(width: x, height: y)
     }
 
     /// What an edit of the displayed "Untitled" means. Text inserted anywhere in it (wherever the
@@ -744,14 +829,7 @@ struct EditorView: View {
     private func focusTitleIfRequested() {
         guard store.focusTitleRequest == id else { return }
         store.focusTitleRequest = nil
-        FieldEditingDismissal.allowFocus()
-        focus = .title
-        DispatchQueue.main.async {
-            // The field editor selects everything on focus; collapse that to a cursor at the end.
-            if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isFieldEditor {
-                editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
-            }
-        }
+        titleFocusRequest += 1
     }
 
     private func binding(_ key: WritableKeyPath<Note, String>) -> Binding<String> {
@@ -762,93 +840,94 @@ struct EditorView: View {
     }
 }
 
-// MARK: - Menu bar quick capture
+// MARK: - Quick capture (menu bar popover and ⌃⌥N panel)
 
+/// Capture a note without opening the main window. Same surfaces as the main window: the grey
+/// window background, a bordered white card to write in, 24pt controls and 30pt recent rows.
 struct QuickCaptureView: View {
+    enum Presentation { case menuBar, panel }
+    var presentation: Presentation = .menuBar
+
     @Environment(NoteStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     @State private var text = ""
     @State private var savedFlash = false
     @FocusState private var focused: Bool
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Quick Note")
-                    .font(.headingSmall)
-                    .foregroundStyle(Tokens.text)
-                Spacer()
-                Text(savedFlash ? "Saved" : "")
-                    .font(.bodyRegular)
-                    .foregroundStyle(Tokens.textSecondary)
-            }
-            .frame(height: 22)
+    private var canSave: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    var body: some View {
+        VStack(alignment: .leading, spacing: Layout.margin) {
+            HStack(spacing: Layout.iconSpacing) {
+                Text(savedFlash ? "Saved to Quick Notes" : "Quick Note")
+                    .font(.bodyStrong)
+                    .foregroundStyle(savedFlash ? Tokens.textSecondary : Tokens.text)
+                    .contentTransition(.opacity)
+                Spacer()
+                Button { showMainWindow(select: nil) } label: {
+                    Image(systemName: "macwindow")
+                }
+                .buttonStyle(GhostIconButtonStyle())
+                .help("Open Quick Notes")
+            }
+            .frame(height: Layout.iconButton)
+
+            let card = RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
             TextEditor(text: $text)
                 .font(.bodyRegular)
                 .lineSpacing(Tokens.bodyLineSpacing)
                 .foregroundStyle(Tokens.text)
                 .scrollContentBackground(.hidden)
+                .scrollIndicators(.never)
                 .focused($focused)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 8)
-                .frame(height: 120)
-                .background(RoundedRectangle(cornerRadius: Tokens.radiusL, style: .continuous).fill(Tokens.bg))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Tokens.radiusL, style: .continuous)
-                        .strokeBorder(Tokens.border, lineWidth: 1)
-                )
+                .padding(.horizontal, -5) // line-fragment padding, so text sits on the card padding
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text("Start writing...")
                             .font(.bodyRegular)
-                            .foregroundStyle(Tokens.textSecondary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .foregroundStyle(Tokens.textTertiary)
                             .allowsHitTesting(false)
                     }
                 }
+                .padding(Layout.margin)
+                .frame(height: 132)
+                .background(card.fill(Tokens.bg))
+                .overlay(card.strokeBorder(Tokens.border, lineWidth: 1))
 
-            HStack(spacing: 8) {
-                Button("Open Notes") { showMainWindow(select: nil) }
-                    .buttonStyle(OutlineButtonStyle(shape: .capsule))
+            HStack(spacing: Layout.iconSpacing) {
+                Text("⌘↩ to save")
+                    .font(.listMeta)
+                    .foregroundStyle(Tokens.textTertiary)
                 Spacer()
-                Button("Save  ⌘↩") { save() }
-                    .buttonStyle(OutlineButtonStyle(shape: .capsule))
+                Button("Save") { save() }
+                    .buttonStyle(CompactButtonStyle(prominent: true))
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!canSave)
             }
 
             let recent = store.recent(3)
             if !recent.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Layout.rowSpacing) {
+                    Text("Recent")
+                        .font(.listMeta)
+                        .foregroundStyle(Tokens.textTertiary)
+                        .padding(.leading, Layout.rowPadding)
                     ForEach(recent) { note in
-                        Button { showMainWindow(select: note.id) } label: {
-                            HStack {
-                                Text(note.displayTitle)
-                                    .font(.bodyStrong)
-                                    .foregroundStyle(Tokens.text)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(note.modified.listStamp)
-                                    .font(.bodyRegular)
-                                    .foregroundStyle(Tokens.textSecondary)
-                            }
-                            .frame(height: 22)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                        RecentNoteRow(note: note) { showMainWindow(select: note.id) }
                     }
                 }
-                .padding(.top, 10)
-                .hairline(.top)
             }
         }
-        .padding(16)
-        .frame(width: 320)
-        .background(Tokens.bg)
+        .padding(Layout.margin)
+        .frame(width: 340)
+        .background(Tokens.bgSecondary)
         .tint(Tokens.text)
-        .onAppear { focused = true }
+        .onAppear {
+            if presentation == .menuBar { MainWindow.openAction = openWindow }
+            FieldEditingDismissal.allowFocus()
+            focused = true
+        }
+        .onExitCommand { if presentation == .panel { CapturePanel.shared.close() } }
     }
 
     private func save() {
@@ -856,6 +935,10 @@ struct QuickCaptureView: View {
         guard !body.isEmpty else { return }
         store.createNote(body: body, select: false)
         text = ""
+        if presentation == .panel {
+            CapturePanel.shared.close()
+            return
+        }
         withAnimation { savedFlash = true }
         Task {
             try? await Task.sleep(for: .seconds(1.6))
@@ -865,7 +948,44 @@ struct QuickCaptureView: View {
 
     private func showMainWindow(select id: UUID?) {
         if let id { store.reveal(id) }
-        openWindow(id: "main")
-        NSApp.activate()
+        if presentation == .panel {
+            CapturePanel.shared.close()
+            MainWindow.show()
+        } else {
+            openWindow(id: "main")
+            NSApp.activate()
+        }
+    }
+}
+
+/// A recent note in the capture view, styled like a sidebar row.
+private struct RecentNoteRow: View {
+    let note: Note
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(note.displayTitle)
+                    .font(.listTitle)
+                    .foregroundStyle(Tokens.textSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(note.modified.listStamp)
+                    .font(.listTitle)
+                    .foregroundStyle(Tokens.textSecondary)
+                    .fixedSize()
+            }
+            .padding(.horizontal, Layout.rowPadding)
+            .frame(height: Layout.rowHeight)
+            .background(
+                RoundedRectangle(cornerRadius: Layout.rowRadius, style: .continuous)
+                    .fill(hovering ? Tokens.rowHover : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }

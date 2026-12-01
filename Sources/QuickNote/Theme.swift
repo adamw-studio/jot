@@ -31,6 +31,18 @@ private func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
     )
 }
 
+/// The same tokens as AppKit colours, for text drawn by AppKit (the Markdown editor).
+/// Dynamic, so they follow light/dark mode at draw time.
+enum NSTokens {
+    private static func dynamic(_ light: NSColor, _ dark: NSColor) -> NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light }
+    }
+    static let text = dynamic(rgb(0x000000, 0.9), rgb(0xFFFFFF, 0.9))
+    static let textSecondary = dynamic(rgb(0x000000, 0.5), rgb(0xFFFFFF, 0.55))
+    static let textTertiary = dynamic(rgb(0x000000, 0.3), rgb(0xFFFFFF, 0.35))
+    static let codeBackground = dynamic(rgb(0x000000, 0.05), rgb(0xFFFFFF, 0.08))
+}
+
 /// Design tokens from the Quick Notes Figma file (variables on the "Note Modal" frame).
 /// Light values are Figma's; the file has no dark mode, so dark values mirror the same roles.
 enum Tokens {
@@ -190,14 +202,19 @@ enum FieldEditingDismissal {
 
     static var focusIsIntended: Bool { Date().timeIntervalSince(lastIntent) < 0.6 }
 
+    /// Set while the pointer is over the format bar, whose clicks must keep the text selected.
+    static var pointerOverFormatBar = false
+
     static func handle(_ event: NSEvent) {
-        guard let window = event.window,
-              let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
-              let field = editor.delegate as? NSTextField,
+        guard !pointerOverFormatBar,
+              let window = event.window,
+              let editor = window.firstResponder as? NSTextView,
               let content = window.contentView
         else { return }
+        // A search field's field editor belongs to its text field; the title and body are their own views.
+        let owner: NSView = editor.isFieldEditor ? (editor.delegate as? NSTextField ?? editor) : (editor.enclosingScrollView ?? editor)
         let hit = content.hitTest(event.locationInWindow) // contentView's superview uses window coordinates
-        if let hit, hit === editor || hit.isDescendant(of: field) { return }
+        if let hit, hit === editor || hit.isDescendant(of: owner) { return }
         window.makeFirstResponder(nil)
     }
 }
@@ -230,48 +247,61 @@ struct FocusGuard: NSViewRepresentable {
 
 // MARK: - Buttons
 
-/// Outlined, fully rounded control: 30pt circle for icons, or a 30pt-tall capsule for text.
-struct OutlineButtonStyle: ButtonStyle {
-    enum Shape { case circle, capsule }
-    var shape: Shape = .circle
+/// Compact text button (24pt, 8pt corners, 13pt medium) on the same scale as the icon buttons.
+/// `prominent` fills it with the text colour for the one primary action in a view (Save, Group).
+struct CompactButtonStyle: ButtonStyle {
+    var prominent = false
 
     func makeBody(configuration: Configuration) -> some View {
-        OutlineButtonBody(configuration: configuration, shape: shape)
+        CompactButtonBody(configuration: configuration, prominent: prominent)
     }
 }
 
-private struct OutlineButtonBody: View {
+private struct CompactButtonBody: View {
     let configuration: ButtonStyleConfiguration
-    let shape: OutlineButtonStyle.Shape
+    let prominent: Bool
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        let fill = configuration.isPressed ? Tokens.border : (hovering ? Tokens.bgSecondary : Tokens.bg)
-        Group {
-            switch shape {
-            case .circle:
-                configuration.label
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(Tokens.iconSecondary)
-                    .frame(width: 30, height: 30)
-                    .background(Circle().fill(fill))
-                    .overlay(Circle().strokeBorder(Tokens.border, lineWidth: 1))
-            case .capsule:
-                configuration.label
-                    .font(.bodyRegular)
-                    .foregroundStyle(Tokens.text)
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
-                    .background(Capsule(style: .circular).fill(fill))
-                    .overlay(Capsule(style: .circular).strokeBorder(Tokens.border, lineWidth: 1))
-            }
-        }
-        .opacity(isEnabled ? 1 : 0.4)
-        .contentShape(Rectangle())
-        .animation(.easeOut(duration: 0.12), value: hovering)
-        .onHover { hovering = $0 }
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(prominent ? Tokens.bg : Tokens.text)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(
+                shape.fill(
+                    prominent
+                        ? Tokens.text.opacity(configuration.isPressed ? 0.75 : (hovering ? 0.85 : 1))
+                        : (configuration.isPressed ? Tokens.rowSelected : (hovering ? Tokens.rowHover : Tokens.bg))
+                )
+            )
+            .overlay(prominent ? nil : shape.strokeBorder(Tokens.border, lineWidth: 1))
+            .opacity(isEnabled ? 1 : 0.35)
+            .contentShape(shape)
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            .onHover { hovering = $0 }
     }
+}
+
+// MARK: - Menu bar icon
+
+/// The app's mark as an 18pt template image (macOS tints it for the menu bar). Loaded from the
+/// app bundle; falls back to a system symbol when run outside the bundle.
+@MainActor
+enum MenuBarIcon {
+    static let image: NSImage = {
+        if let url = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "svg"),
+           let svg = NSImage(contentsOf: url) {
+            svg.size = NSSize(width: 16, height: 16)
+            svg.isTemplate = true
+            return svg
+        }
+        let fallback = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Quick Note") ?? NSImage()
+        fallback.isTemplate = true
+        return fallback
+    }()
 }
 
 // MARK: - App icon
@@ -319,6 +349,21 @@ enum IconRenderer {
 
 @MainActor
 enum Snapshot {
+    /// The quick-capture view on its own (as in the menu bar popover).
+    static func renderCapture(to path: String, mode: AppearanceMode) {
+        _ = NSApplication.shared
+        mode.apply()
+        let host = NSHostingView(rootView: QuickCaptureView().environment(NoteStore()))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.appearance = mode.nsAppearance
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+
     static func render(to path: String, mode: AppearanceMode = .light, fullScreen: Bool = false, focusSearch: Bool = false) {
         _ = NSApplication.shared
         UserDefaults.standard.set(mode.rawValue, forKey: AppearanceMode.storageKey)

@@ -1,0 +1,474 @@
+import AppKit
+
+// The note body is edited as rich text and saved as plain Markdown. Formatting lives in the
+// text as *meaning* (these attributes); how it looks is derived from them by `RichStyle`, so a
+// change of theme or design never touches the saved notes.
+
+extension NSAttributedString.Key {
+    static let qnBold = NSAttributedString.Key("qnBold")
+    static let qnItalic = NSAttributedString.Key("qnItalic")
+    static let qnStrike = NSAttributedString.Key("qnStrike")
+    static let qnCode = NSAttributedString.Key("qnCode")
+    /// The paragraph's block type (`BlockKind.rawValue`), set on every character of the paragraph.
+    static let qnBlock = NSAttributedString.Key("qnBlock")
+}
+
+/// Character-level formats.
+enum InlineStyle: CaseIterable {
+    case bold, italic, strikethrough, code
+
+    var key: NSAttributedString.Key {
+        switch self {
+        case .bold: .qnBold
+        case .italic: .qnItalic
+        case .strikethrough: .qnStrike
+        case .code: .qnCode
+        }
+    }
+
+    /// The Markdown used on disk.
+    var marker: String {
+        switch self {
+        case .bold: "**"
+        case .italic: "*"
+        case .strikethrough: "~~"
+        case .code: "`"
+        }
+    }
+}
+
+/// Paragraph-level formats ("Turn into…").
+enum BlockKind: String, CaseIterable, Identifiable {
+    case text, heading1, heading2, heading3, bullet, numbered, checklist, quote
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .text: "Text"
+        case .heading1: "Heading 1"
+        case .heading2: "Heading 2"
+        case .heading3: "Heading 3"
+        case .bullet: "Bulleted List"
+        case .numbered: "Numbered List"
+        case .checklist: "Checklist"
+        case .quote: "Quote"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .text: "text.alignleft"
+        case .heading1: "textformat.size.larger"
+        case .heading2: "textformat.size"
+        case .heading3: "textformat.size.smaller"
+        case .bullet: "list.bullet"
+        case .numbered: "list.number"
+        case .checklist: "checklist"
+        case .quote: "text.quote"
+        }
+    }
+
+    var isHeading: Bool { [.heading1, .heading2, .heading3].contains(self) }
+    var isList: Bool { [.bullet, .numbered, .checklist].contains(self) }
+}
+
+// MARK: - Checkboxes
+
+/// A checklist item's box, drawn as the system square / ticked square in the theme's colours.
+final class CheckboxAttachment: NSTextAttachment {
+    let checked: Bool
+
+    init(checked: Bool) {
+        self.checked = checked
+        super.init(data: nil, ofType: nil)
+        attachmentCell = CheckboxCell(checked: checked)
+    }
+
+    required init?(coder: NSCoder) {
+        checked = false
+        super.init(coder: coder)
+    }
+}
+
+final class CheckboxCell: NSTextAttachmentCell {
+    private let checked: Bool
+
+    init(checked: Bool) {
+        self.checked = checked
+        super.init(imageCell: nil)
+    }
+
+    required init(coder: NSCoder) {
+        checked = false
+        super.init(coder: coder)
+    }
+
+    override func cellSize() -> NSSize { NSSize(width: 16, height: 14) }
+    override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: -2.5) }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        let name = checked ? "checkmark.square.fill" : "square"
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: checked ? "Done" : "To do")?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular)) else { return }
+        let color = NSTokens.textSecondary   // dynamic: resolves for light or dark as it draws
+        let tinted = NSImage(size: symbol.size, flipped: false) { rect in
+            symbol.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceIn)   // recolour the symbol, keeping its shape
+            return true
+        }
+        let rect = NSRect(x: cellFrame.minX, y: cellFrame.midY - symbol.size.height / 2,
+                          width: symbol.size.width, height: symbol.size.height)
+        tinted.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+}
+
+// MARK: - Document helpers
+
+enum RichDocument {
+    static let bulletPrefix = "• "
+    /// The attachment character a checkbox occupies in the text.
+    static let attachmentCharacter: unichar = 0xFFFC
+    private static let numberPrefix = try! NSRegularExpression(pattern: #"^\d+\. "#)
+
+    static func checkbox(checked: Bool, attributes: [NSAttributedString.Key: Any] = [:]) -> NSAttributedString {
+        let box = NSMutableAttributedString(attachment: CheckboxAttachment(checked: checked))
+        box.append(NSAttributedString(string: " "))
+        box.addAttributes(attributes, range: NSRange(location: 0, length: box.length))
+        return box
+    }
+
+    /// Whether the checklist item starting at `index` is ticked (nil if there's no checkbox there).
+    static func isChecked(at index: Int, in text: NSAttributedString) -> Bool? {
+        guard index < text.length else { return nil }
+        return (text.attribute(.attachment, at: index, effectiveRange: nil) as? CheckboxAttachment)?.checked
+    }
+
+    static func block(at index: Int, in text: NSAttributedString) -> BlockKind {
+        guard text.length > 0 else { return .text }
+        let i = min(max(index, 0), text.length - 1)
+        return (text.attribute(.qnBlock, at: i, effectiveRange: nil) as? String).flatMap(BlockKind.init) ?? .text
+    }
+
+    /// Length of the visible list marker ("• ", a checkbox and space, "3. ") at the start of a paragraph.
+    static func prefixLength(of paragraph: NSString, block: BlockKind) -> Int {
+        let s = paragraph as String
+        switch block {
+        case .bullet: return s.hasPrefix(bulletPrefix) ? 2 : 0
+        case .checklist:
+            guard paragraph.length > 0, paragraph.character(at: 0) == attachmentCharacter else { return 0 }
+            return paragraph.length > 1 && paragraph.character(at: 1) == 32 ? 2 : 1
+        case .numbered:
+            return numberPrefix.firstMatch(in: s, range: NSRange(location: 0, length: paragraph.length))?.range.length ?? 0
+        default: return 0
+        }
+    }
+
+    static func prefix(for block: BlockKind, number: Int, attributes: [NSAttributedString.Key: Any] = [:]) -> NSAttributedString {
+        switch block {
+        case .bullet: NSAttributedString(string: bulletPrefix, attributes: attributes)
+        case .numbered: NSAttributedString(string: "\(number). ", attributes: attributes)
+        case .checklist: checkbox(checked: false, attributes: attributes)
+        default: NSAttributedString(string: "", attributes: attributes)
+        }
+    }
+
+    static func number(in paragraph: NSString) -> Int {
+        Int((paragraph as String).prefix { $0.isNumber }) ?? 1
+    }
+
+    /// Paragraph ranges (without their newline) touched by `range`.
+    static func paragraphs(in s: NSString, touching range: NSRange) -> [NSRange] {
+        var result: [NSRange] = []
+        var location = s.paragraphRange(for: NSRange(location: min(range.location, s.length), length: 0)).location
+        repeat {
+            let paragraph = s.paragraphRange(for: NSRange(location: location, length: 0))
+            var content = paragraph
+            if content.length > 0, s.character(at: NSMaxRange(content) - 1) == 10 { content.length -= 1 }
+            result.append(content)
+            location = NSMaxRange(paragraph)
+        } while location < NSMaxRange(range) && location < s.length
+        return result
+    }
+}
+
+// MARK: - Markdown on disk
+
+enum RichMarkdown {
+    // Escaped characters are swapped for private-use stand-ins while parsing, then restored.
+    private static let escapable: [Character] = ["\\", "*", "_", "`", "~", "#", ">", "-", "+", "[", "]"]
+    private static func standIn(_ c: Character) -> Character {
+        Character(UnicodeScalar(0xE000 + Int(c.asciiValue ?? 0))!)
+    }
+
+    private static func regex(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p) }
+    private static let heading = regex(#"^(#{1,3}) (.*)$"#)
+    private static let check = regex(#"^[-*+] \[([ xX])\] (.*)$"#)
+    private static let bullet = regex(#"^[-*+] (.*)$"#)
+    private static let numbered = regex(#"^(\d+)[.)] (.*)$"#)
+    private static let quote = regex(#"^> ?(.*)$"#)
+    private static let inlinePatterns: [(InlineStyle, NSRegularExpression)] = [
+        (.code, regex(#"`([^`\n]+)`"#)),
+        (.bold, regex(#"\*\*(?=\S)(.+?)(?<=\S)\*\*"#)),
+        (.bold, regex(#"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)"#)),
+        (.strikethrough, regex(#"~~(?=\S)(.+?)(?<=\S)~~"#)),
+        (.italic, regex(#"(?<![*\w])\*(?![*\s])(.+?)(?<![*\s])\*(?![*\w])"#)),
+        (.italic, regex(#"(?<![_\w])_(?![_\s])(.+?)(?<![_\s])_(?![_\w])"#)),
+    ]
+
+    /// Markdown → rich text (formatting as `qn*` attributes; Markdown symbols removed).
+    static func parse(_ markdown: String) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        let lines = markdown.components(separatedBy: "\n")
+        for (i, raw) in lines.enumerated() {
+            var line = protectEscapes(raw)
+            var block = BlockKind.text
+            var prefix = NSAttributedString(string: "")
+            func match(_ r: NSRegularExpression) -> NSTextCheckingResult? {
+                r.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length))
+            }
+            func group(_ m: NSTextCheckingResult, _ n: Int) -> String { (line as NSString).substring(with: m.range(at: n)) }
+
+            if let m = match(heading) {
+                block = [.heading1, .heading2, .heading3][m.range(at: 1).length - 1]
+                line = group(m, 2)
+            } else if let m = match(check) {
+                block = .checklist
+                prefix = RichDocument.checkbox(checked: group(m, 1) != " ")
+                line = group(m, 2)
+            } else if let m = match(bullet) {
+                block = .bullet
+                prefix = NSAttributedString(string: RichDocument.bulletPrefix)
+                line = group(m, 1)
+            } else if let m = match(numbered) {
+                block = .numbered
+                prefix = NSAttributedString(string: "\(group(m, 1)). ")
+                line = group(m, 2)
+            } else if let m = match(quote) {
+                block = .quote
+                line = group(m, 1)
+            }
+
+            let paragraph = NSMutableAttributedString(attributedString: prefix)
+            paragraph.append(parseInline(line))
+            if i < lines.count - 1 { paragraph.append(NSAttributedString(string: "\n")) }
+            if paragraph.length > 0 {
+                paragraph.addAttribute(.qnBlock, value: block.rawValue, range: NSRange(location: 0, length: paragraph.length))
+            }
+            result.append(paragraph)
+        }
+        return restoreEscapes(result)
+    }
+
+    private static func parseInline(_ text: String) -> NSAttributedString {
+        let out = NSMutableAttributedString(string: text)
+        for (style, pattern) in inlinePatterns {
+            while let m = pattern.firstMatch(in: out.string, range: NSRange(location: 0, length: out.length)),
+                  m.range.length > 0 {
+                // Code spans are literal: skip a match that starts inside one.
+                if style != .code, out.attribute(.qnCode, at: m.range.location, effectiveRange: nil) != nil { break }
+                let inner = NSMutableAttributedString(attributedString: out.attributedSubstring(from: m.range(at: 1)))
+                inner.addAttribute(style.key, value: true, range: NSRange(location: 0, length: inner.length))
+                out.replaceCharacters(in: m.range, with: inner)
+            }
+        }
+        return out
+    }
+
+    private static func protectEscapes(_ line: String) -> String {
+        var out = ""
+        var escaping = false
+        for c in line {
+            if escaping {
+                out.append(escapable.contains(c) ? standIn(c) : c)
+                escaping = false
+            } else if c == "\\" {
+                escaping = true
+            } else {
+                out.append(c)
+            }
+        }
+        if escaping { out.append("\\") }
+        return out
+    }
+
+    private static func restoreEscapes(_ text: NSMutableAttributedString) -> NSAttributedString {
+        for c in escapable {
+            let stand = String(standIn(c))
+            var range = (text.string as NSString).range(of: stand)
+            while range.location != NSNotFound {
+                text.replaceCharacters(in: range, with: String(c))
+                range = (text.string as NSString).range(of: stand)
+            }
+        }
+        return text
+    }
+
+    /// Rich text → Markdown.
+    static func serialize(_ text: NSAttributedString) -> String {
+        let s = text.string as NSString
+        var lines: [String] = []
+        for paragraph in RichDocument.paragraphs(in: s, touching: NSRange(location: 0, length: s.length)) {
+            let block = paragraph.length > 0 || paragraph.location < s.length
+                ? RichDocument.block(at: paragraph.location, in: text) : .text
+            let paragraphText = s.substring(with: paragraph) as NSString
+            let prefixLength = RichDocument.prefixLength(of: paragraphText, block: block)
+            let content = NSRange(location: paragraph.location + prefixLength, length: paragraph.length - prefixLength)
+            var line: String
+            switch block {
+            case .heading1: line = "# "
+            case .heading2: line = "## "
+            case .heading3: line = "### "
+            case .bullet: line = "- "
+            case .numbered: line = "\(RichDocument.number(in: paragraphText)). "
+            case .checklist: line = RichDocument.isChecked(at: paragraph.location, in: text) == true ? "- [x] " : "- [ ] "
+            case .quote: line = "> "
+            case .text: line = ""
+            }
+            var body = serializeInline(text.attributedSubstring(from: content))
+            if block == .text, needsLineEscape(body) { body = "\\" + body }
+            line += body
+            lines.append(line)
+        }
+        if s.length > 0, s.character(at: s.length - 1) == 10 { lines.append("") }   // a trailing empty line
+        return lines.joined(separator: "\n")
+    }
+
+    /// A text paragraph that would read as a heading, list or quote gets a leading backslash.
+    private static func needsLineEscape(_ line: String) -> Bool {
+        line.hasPrefix("#") || line.hasPrefix(">") || line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ")
+            || line.range(of: #"^\d+[.)] "#, options: .regularExpression) != nil
+    }
+
+    private static func escape(_ text: String) -> String {
+        var out = ""
+        for c in text {
+            if c == "\\" || c == "*" || c == "`" || c == "~" { out.append("\\") }
+            out.append(c)
+        }
+        return out
+    }
+
+    private static func serializeInline(_ text: NSAttributedString) -> String {
+        // Runs grouped by their set of formats (other attribute changes don't split them).
+        var groups: [(styles: [InlineStyle], text: String)] = []
+        text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attrs, range, _ in
+            let styles = InlineStyle.allCases.filter { attrs[$0.key] != nil }
+            let piece = (text.string as NSString).substring(with: range)
+            if let last = groups.last, last.styles == styles {
+                groups[groups.count - 1].text += piece
+            } else {
+                groups.append((styles, piece))
+            }
+        }
+        var out = ""
+        for group in groups {
+            // Markers hug the text: surrounding spaces stay outside them.
+            let core = group.text.trimmingCharacters(in: .whitespaces)
+            guard !group.styles.isEmpty, !core.isEmpty else {
+                out += group.styles.contains(.code) ? group.text : escape(group.text)
+                continue
+            }
+            let lead = String(group.text.prefix { $0 == " " })
+            let trail = String(group.text.reversed().prefix { $0 == " " })
+            let order: [InlineStyle] = [.strikethrough, .bold, .italic, .code]
+            let open = order.filter(group.styles.contains)
+            let inner = group.styles.contains(.code) ? core : escape(core)
+            out += lead + open.map(\.marker).joined() + inner + open.reversed().map(\.marker).joined() + trail
+        }
+        return out
+    }
+}
+
+// MARK: - Appearance
+
+@MainActor
+enum RichStyle {
+    static let bodySize: CGFloat = 13
+
+    static func size(for block: BlockKind) -> CGFloat {
+        switch block {
+        case .heading1: 20
+        case .heading2: 17
+        case .heading3: 15
+        default: bodySize
+        }
+    }
+
+    static func font(block: BlockKind, bold: Bool, italic: Bool, code: Bool) -> NSFont {
+        let size = size(for: block)
+        if code { return .monospacedSystemFont(ofSize: size - 1, weight: bold ? .semibold : .regular) }
+        let weight: NSFont.Weight = block.isHeading ? (bold ? .heavy : .semibold) : (bold ? .bold : .regular)
+        let font = NSFont.systemFont(ofSize: size, weight: weight)
+        return italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font
+    }
+
+    /// Attributes for new text in a block (used for typing and inserted lines).
+    static func typingAttributes(for block: BlockKind) -> [NSAttributedString.Key: Any] {
+        [.qnBlock: block.rawValue, .font: font(block: block, bold: false, italic: false, code: false),
+         .foregroundColor: block == .quote ? NSTokens.textSecondary : NSTokens.text,
+         .paragraphStyle: paragraphStyle(for: block, indent: 0)]
+    }
+
+    static func paragraphStyle(for block: BlockKind, indent: CGFloat) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = Tokens.bodyLineSpacing // 13pt type on 22pt lines
+        switch block {
+        case .heading1: style.paragraphSpacingBefore = 8
+        case .heading2, .heading3: style.paragraphSpacingBefore = 4
+        case .quote:
+            style.firstLineHeadIndent = 14
+            style.headIndent = 14
+        default:
+            style.headIndent = indent   // wrapped list lines align with the text, not the marker
+        }
+        return style
+    }
+
+    /// Re-derives the whole body's appearance from its `qn*` attributes. Also makes each
+    /// paragraph a single block type (the type of its first character).
+    static func render(_ storage: NSTextStorage) {
+        let s = storage.string as NSString
+        guard s.length > 0 else { return }
+        for paragraph in RichDocument.paragraphs(in: s, touching: NSRange(location: 0, length: s.length)) {
+            var full = paragraph
+            if NSMaxRange(full) < s.length { full.length += 1 }   // include the newline
+            guard full.length > 0 else { continue }
+            let block = RichDocument.block(at: full.location, in: storage)
+            storage.addAttribute(.qnBlock, value: block.rawValue, range: full)
+
+            let text = s.substring(with: paragraph) as NSString
+            let prefixLength = RichDocument.prefixLength(of: text, block: block)
+            let prefixWidth = prefixLength > 0
+                ? text.substring(to: prefixLength).size(withAttributes: [.font: font(block: block, bold: false, italic: false, code: false)]).width
+                : 0
+            let checked = block == .checklist && RichDocument.isChecked(at: paragraph.location, in: storage) == true
+            let baseColor: NSColor = block == .quote || checked ? NSTokens.textSecondary : NSTokens.text
+            storage.removeAttribute(.strikethroughStyle, range: full)
+            storage.removeAttribute(.backgroundColor, range: full)
+            storage.addAttributes([.paragraphStyle: paragraphStyle(for: block, indent: prefixWidth),
+                                   .foregroundColor: baseColor], range: full)
+
+            storage.enumerateAttributes(in: full) { attrs, range, _ in
+                let code = attrs[.qnCode] != nil
+                storage.addAttribute(.font, value: font(block: block, bold: attrs[.qnBold] != nil,
+                                                        italic: attrs[.qnItalic] != nil, code: code), range: range)
+                if attrs[.qnStrike] != nil {
+                    storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+                }
+                if code { storage.addAttribute(.backgroundColor, value: NSTokens.codeBackground, range: range) }
+            }
+            if prefixLength > 0 {
+                let marker = NSRange(location: paragraph.location, length: prefixLength)
+                storage.addAttributes([.foregroundColor: block == .checklist && !checked ? NSTokens.textTertiary : NSTokens.textSecondary,
+                                       .font: font(block: block, bold: false, italic: false, code: false)], range: marker)
+                storage.removeAttribute(.strikethroughStyle, range: marker)
+            }
+            if checked, paragraph.length > prefixLength {
+                storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue,
+                                     range: NSRange(location: paragraph.location + prefixLength, length: paragraph.length - prefixLength))
+            }
+        }
+    }
+}

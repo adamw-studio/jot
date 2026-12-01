@@ -33,11 +33,20 @@ struct Note: Identifiable, Codable, Hashable {
         return query.split(separator: " ").allSatisfy { haystack.localizedStandardContains($0) }
     }
 
+    /// The body's first non-empty lines as plain text (the body is saved as Markdown).
     private func firstLines(_ n: Int) -> [String] {
         let lines: [String] = body.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .map { Self.plain(String($0)).trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         return Array(lines.prefix(n))
+    }
+
+    /// A Markdown line without its formatting symbols.
+    static func plain(_ line: String) -> String {
+        var s = line.replacingOccurrences(of: #"^(#{1,3} |[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> ?)"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(\*\*|__|~~|`)"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?<![\w\\])[*_](?=\S)|(?<=\S)[*_](?!\w)"#, with: "", options: .regularExpression)
+        return s.replacingOccurrences(of: #"\\(.)"#, with: "$1", options: .regularExpression)
     }
 }
 
@@ -100,7 +109,8 @@ final class NoteStore {
     /// Set when a note is created from the main window: its editor puts the cursor in the title.
     var focusTitleRequest: UUID?
     var query = ""
-    var pendingDeleteID: UUID?
+    /// Notes waiting for delete confirmation (drives the confirmation dialog).
+    var pendingDeleteIDs: [UUID]?
     /// Bumped by ⌘F so the sidebar can focus its search field.
     var searchRequest = 0
     var sort: SortOrder = .modified {
@@ -288,15 +298,64 @@ final class NoteStore {
         createNote(title: src.title.isEmpty ? "" : src.title + " copy", body: src.body)
     }
 
-    func delete(_ id: UUID) {
-        let visible = visibleNotes
-        if selectedID == id, let i = visible.firstIndex(where: { $0.id == id }) {
-            let next = visible.indices.contains(i + 1) ? visible[i + 1] : (i > 0 ? visible[i - 1] : nil)
-            selectedID = next?.id
+    /// What "delete" acts on: the multi-selection if there is one, otherwise the open note.
+    var deletionTargets: [UUID] {
+        let multiple = multiSelection
+        return multiple.isEmpty ? (selectedID.map { [$0] } ?? []) : multiple
+    }
+
+    /// Deletes notes and registers the undo (⌘Z puts them back where they were, groups intact).
+    func delete(_ ids: [UUID], undoManager: UndoManager?) {
+        let idSet = Set(ids)
+        let removed = notes.enumerated()
+            .filter { idSet.contains($0.element.id) }
+            .map { (index: $0.offset, note: $0.element) }
+        guard !removed.isEmpty else { return }
+
+        // Select the next remaining note below the deleted ones, else the one above.
+        let visible = visibleNotes.map(\.id)
+        if let current = selectedID, idSet.contains(current) {
+            let positions = visible.indices.filter { idSet.contains(visible[$0]) }
+            let after = positions.max().flatMap { visible[($0 + 1)...].first { !idSet.contains($0) } }
+            let before = positions.min().flatMap { visible[..<$0].last { !idSet.contains($0) } }
+            selectedID = after ?? before
         }
-        notes.removeAll { $0.id == id }
-        selection.remove(id)
+        notes.removeAll { idSet.contains($0.id) }
+        selection.subtract(idSet)
         scheduleSave()
+
+        undoManager?.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated { store.restore(removed, undoManager: undoManager) }
+        }
+        undoManager?.setActionName(removed.count == 1 ? "Delete Note" : "Delete \(removed.count) Notes")
+    }
+
+    private func restore(_ removed: [(index: Int, note: Note)], undoManager: UndoManager?) {
+        for item in removed.sorted(by: { $0.index < $1.index }) {
+            var note = item.note
+            if let g = note.groupID, group(g) == nil { note.groupID = nil } // its group was deleted since
+            notes.insert(note, at: min(item.index, notes.count))
+        }
+        let ids = removed.map(\.note.id)
+        query = ""
+        if let active = activeGroupID, !removed.contains(where: { $0.note.groupID == active }) { activeGroupID = nil }
+        selection = Set(ids)
+        selectedID = ids.first
+        scheduleSave()
+
+        undoManager?.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated { store.delete(ids, undoManager: undoManager) }
+        }
+        undoManager?.setActionName(ids.count == 1 ? "Delete Note" : "Delete \(ids.count) Notes")
+    }
+
+    /// ↑/↓ in the note list (⇧ extends the selection).
+    func moveSelection(by delta: Int, extend: Bool) {
+        let order = visibleNotes.map(\.id)
+        guard !order.isEmpty else { return }
+        let current = selectedID.flatMap { order.firstIndex(of: $0) } ?? (delta > 0 ? -1 : order.count)
+        let next = min(max(current + delta, 0), order.count - 1)
+        click(order[next], extend: extend, toggle: false)
     }
 
     func copyToPasteboard(_ id: UUID) {

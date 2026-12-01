@@ -11,6 +11,7 @@ rm -rf "$APP" build/AppIcon.iconset
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/AppIcon.iconset
 cp "$BIN" "$APP/Contents/MacOS/QuickNote"
 cp Info.plist "$APP/Contents/Info.plist"
+cp Assets/MenuBarIcon.svg "$APP/Contents/Resources/MenuBarIcon.svg"
 
 # Render the app icon from the Figma SVG onto the macOS icon grid, then pack it as .icns
 "$BIN" --render-icon Assets/AppIcon.svg build/icon-1024.png
