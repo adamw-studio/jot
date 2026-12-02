@@ -11,6 +11,8 @@ struct Note: Identifiable, Codable, Hashable {
     var pinned = false
     /// The group this note belongs to, if any. Absent in notes saved before groups existed.
     var groupID: UUID?
+    /// Position in the Manual sort, set when notes are dragged into order. Absent until then.
+    var order: Double?
 
     var displayTitle: String {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -64,13 +66,14 @@ struct NoteGroup: Identifiable, Codable, Hashable {
 }
 
 enum SortOrder: String, CaseIterable, Identifiable {
-    case modified, created, title
+    case modified, created, title, manual
     var id: String { rawValue }
     var label: String {
         switch self {
         case .modified: "Date Edited"
         case .created: "Date Created"
         case .title: "Title"
+        case .manual: "Manual"
         }
     }
     var icon: String {
@@ -78,6 +81,7 @@ enum SortOrder: String, CaseIterable, Identifiable {
         case .modified: "pencil.line"
         case .created: "calendar"
         case .title: "textformat"
+        case .manual: "hand.draw"
         }
     }
 }
@@ -150,11 +154,24 @@ final class NoteStore {
         let filtered = q.isEmpty ? inGroup : inGroup.filter { $0.matches(q) }
         return filtered.sorted { a, b in
             if a.pinned != b.pinned { return a.pinned }
-            switch sort {
-            case .modified: return a.modified > b.modified
-            case .created: return a.created > b.created
-            case .title:
-                return a.displayTitle.localizedStandardCompare(b.displayTitle) == .orderedAscending
+            return Self.precedes(a, b, by: sort)
+        }
+    }
+
+    /// Whether `a` comes before `b` in `order` (pinning aside).
+    private static func precedes(_ a: Note, _ b: Note, by order: SortOrder) -> Bool {
+        switch order {
+        case .modified: return a.modified > b.modified
+        case .created: return a.created > b.created
+        case .title:
+            return a.displayTitle.localizedStandardCompare(b.displayTitle) == .orderedAscending
+        case .manual:
+            // Notes never placed by hand (new ones) go first, newest first, like Date Created.
+            switch (a.order, b.order) {
+            case let (x?, y?): return x < y
+            case (nil, _?): return true
+            case (_?, nil): return false
+            case (nil, nil): return a.created > b.created
             }
         }
     }
@@ -292,6 +309,33 @@ final class NoteStore {
     }
 
     func togglePin(_ id: UUID) { edit(id) { $0.pinned.toggle() } }
+
+    /// Drag to reorder: puts `ids` just before `targetID` (or after the last visible note when
+    /// nil), keeping their relative order, and switches the list to the Manual sort, starting
+    /// from the order it was showing. Notes keep their pinned state, so pinned ones stay on top.
+    /// Works within a group or a search too: only the dragged notes move.
+    func reorder(_ ids: [UUID], before targetID: UUID?) {
+        let moving = Set(ids)
+        guard !moving.isEmpty, targetID.map({ !moving.contains($0) }) ?? true else { return }
+        let current = sort
+        var all = notes.sorted { a, b in
+            if a.pinned != b.pinned { return a.pinned }
+            return Self.precedes(a, b, by: current)
+        }.map(\.id)
+        let dragged = all.filter { moving.contains($0) }
+        let anchorAfter = targetID == nil ? visibleNotes.last { !moving.contains($0.id) }?.id : nil
+        all.removeAll { moving.contains($0) }
+        var index = all.count
+        if let targetID, let i = all.firstIndex(of: targetID) { index = i }
+        else if let anchorAfter, let i = all.firstIndex(of: anchorAfter) { index = i + 1 }
+        all.insert(contentsOf: dragged, at: index)
+        for (position, id) in all.enumerated() {
+            guard let i = notes.firstIndex(where: { $0.id == id }) else { continue }
+            notes[i].order = Double(position)   // not via edit(): reordering isn't editing
+        }
+        sort = .manual
+        scheduleSave()
+    }
 
     func duplicate(_ id: UUID) {
         guard let src = note(id) else { return }

@@ -330,6 +330,8 @@ private struct GhostIconBody: View {
 struct SidebarView: View {
     @Environment(NoteStore.self) private var store
     @FocusState private var searchFocused: Bool
+    /// Where a note being dragged over the list would land.
+    @State private var dropSpot: NoteDropSpot?
 
     var body: some View {
         @Bindable var store = store
@@ -355,6 +357,21 @@ struct SidebarView: View {
                                 store.click(note.id, extend: flags.contains(.shift), toggle: flags.contains(.command))
                             }
                             .contextMenu { NoteContextMenu(note: note) }
+                            // Drag to reorder (the whole selection when the note is part of it),
+                            // or onto a group tile to file it there.
+                            .onDrag {
+                                NoteDragSession.provider(for: store.targets(for: note.id))
+                            } preview: {
+                                NoteDragPreview(title: note.displayTitle, count: store.targets(for: note.id).count)
+                            }
+                            .onDrop(of: [.jotNotes], delegate: NoteRowDrop(noteID: note.id, store: store, spot: $dropSpot))
+                            .overlay(alignment: dropSpot?.below == true ? .bottom : .top) {
+                                if dropSpot?.noteID == note.id {
+                                    // Centred in the gap between rows.
+                                    DropIndicator()
+                                        .offset(y: (dropSpot?.below == true ? 1 : -1) * (Layout.rowSpacing / 2 + 0.5))
+                                }
+                            }
                     }
                 }
                 .padding(.bottom, Layout.margin)
@@ -439,6 +456,8 @@ struct GroupTile: View {
     let active: Bool
     @Environment(NoteStore.self) private var store
     @State private var hovering = false
+    /// A note is being dragged over the tile.
+    @State private var dropTargeted = false
 
     var body: some View {
         Button {
@@ -449,13 +468,23 @@ struct GroupTile: View {
                 .frame(height: 44)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(active ? Tokens.tileActive : (hovering ? Tokens.tileHover : Tokens.tile))
+                        .fill(active || dropTargeted ? Tokens.tileActive : (hovering ? Tokens.tileHover : Tokens.tile))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Tokens.textTertiary, lineWidth: 1)
+                        .opacity(dropTargeted ? 1 : 0)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                // On the label, not the Button: a Button doesn't take drops on macOS.
+                .onDrop(of: [.jotNotes], delegate: GroupTileDrop(groupID: group.id, store: store, targeted: $dropTargeted))
         }
         .buttonStyle(PressableButtonStyle(scale: 0.96))
+        // Grows slightly while a note hovers over it, so it reads as "drop here".
+        .scaleEffect(dropTargeted ? 1.04 : 1)
         .onHover { hovering = $0 }
         .animation(Motion.hover, value: hovering)
+        .animation(Motion.easeOut(0.18), value: dropTargeted)
         .help("\(group.name) · \(store.noteCount(in: group.id)) notes")
         .contextMenu {
             Button("Rename…") { store.pendingRenameGroupID = group.id }
