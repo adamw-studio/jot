@@ -4,10 +4,10 @@ import SwiftUI
 enum Entry {
     @MainActor
     static func main() {
-        // `QuickNote --render-icon icon.svg out.png` renders the app icon (used by build.sh).
         let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--render-icon"), args.indices.contains(i + 2) {
-            IconRenderer.render(svg: args[i + 1], to: args[i + 2])
+        // `QuickNote --render-layer in.svg out.png` renders an SVG edge to edge (Icon Composer layers).
+        if let i = args.firstIndex(of: "--render-layer"), args.indices.contains(i + 2) {
+            IconRenderer.renderLayer(svg: args[i + 1], to: args[i + 2])
             return
         }
         // `QuickNote --snapshot-capture out.png [--dark]` renders the quick-capture view.
@@ -41,8 +41,8 @@ struct QuickNoteApp: App {
     }
 
     var body: some Scene {
-        Window("Quick Notes", id: "main") {
-            ContentView()
+        Window("Jot", id: "main") {
+            MainWindowRoot()
                 .environment(store)
         }
         .windowStyle(.hiddenTitleBar)

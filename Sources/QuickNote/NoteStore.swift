@@ -408,7 +408,7 @@ extension Note {
         let now = Date()
         return [
             Note(
-                title: "Welcome to Quick Note",
+                title: "Welcome to Jot",
                 body: """
                 A calm place for quick thoughts.
 

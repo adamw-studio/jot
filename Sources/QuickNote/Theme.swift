@@ -298,7 +298,7 @@ enum MenuBarIcon {
             svg.isTemplate = true
             return svg
         }
-        let fallback = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Quick Note") ?? NSImage()
+        let fallback = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Jot") ?? NSImage()
         fallback.isTemplate = true
         return fallback
     }()
@@ -306,35 +306,22 @@ enum MenuBarIcon {
 
 // MARK: - App icon
 
-/// Renders the app icon from the Figma "Beam - Logo" SVG (Assets/AppIcon.svg) onto Apple's
-/// macOS icon grid: the tile fills 824×824 centred on a 1024×1024 canvas, with a soft drop shadow
-/// below it. The SVG is drawn as a vector, so every size in the .icns stays crisp.
+/// Renders the app icon artwork for the build (see build.sh).
 @MainActor
 enum IconRenderer {
-    static func render(svg svgPath: String, to path: String) {
-        guard let svg = NSImage(contentsOfFile: svgPath), svg.isValid else {
-            fail("could not load \(svgPath)")
-        }
-        let canvas = 1024
+    /// Renders an SVG edge to edge at `pixels`×`pixels`, for Icon Composer layers (which apply
+    /// the macOS icon shape, shadow and grid themselves).
+    static func renderLayer(svg svgPath: String, to path: String, pixels: Int = 1024) {
+        guard let svg = NSImage(contentsOfFile: svgPath), svg.isValid else { fail("could not load \(svgPath)") }
         guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: canvas, pixelsHigh: canvas,
+            bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-        ), let context = NSGraphicsContext(bitmapImageRep: rep) else {
-            fail("could not create bitmap")
-        }
-
+        ), let context = NSGraphicsContext(bitmapImageRep: rep) else { fail("could not create bitmap") }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
-        let tile = NSRect(x: 100, y: 100, width: 824, height: 824)
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.22)
-        shadow.shadowBlurRadius = 20
-        shadow.shadowOffset = NSSize(width: 0, height: -10)
-        shadow.set()
-        svg.draw(in: tile, from: .zero, operation: .sourceOver, fraction: 1)
+        svg.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels), from: .zero, operation: .sourceOver, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
-
         guard let png = rep.representation(using: .png, properties: [:]) else { fail("png encode failed") }
         do { try png.write(to: URL(fileURLWithPath: path)) } catch { fail("write failed: \(error)") }
     }

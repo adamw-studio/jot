@@ -859,7 +859,7 @@ struct QuickCaptureView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Layout.margin) {
             HStack(spacing: Layout.iconSpacing) {
-                Text(savedFlash ? "Saved to Quick Notes" : "Quick Note")
+                Text(savedFlash ? "Saved to Jot" : "Jot")
                     .font(.bodyStrong)
                     .foregroundStyle(savedFlash ? Tokens.textSecondary : Tokens.text)
                     .contentTransition(.opacity)
@@ -868,7 +868,7 @@ struct QuickCaptureView: View {
                     Image(systemName: "macwindow")
                 }
                 .buttonStyle(GhostIconButtonStyle())
-                .help("Open Quick Notes")
+                .help("Open Jot")
             }
             .frame(height: Layout.iconButton)
 
