@@ -440,29 +440,48 @@ enum RichMarkdown {
 
 @MainActor
 enum RichStyle {
-    static let bodySize: CGFloat = 13
+    static let bodySize: CGFloat = TypeScale.bodyLarge.size
 
-    static func size(for block: BlockKind) -> CGFloat {
+    /// The Figma type token for each block. The note's title is heading/large, so headings inside
+    /// the note step down from it: H1 heading/medium, H2 heading/small, H3 heading/small in grey.
+    static func type(for block: BlockKind) -> TypeScale {
         switch block {
-        case .heading1: 20
-        case .heading2: 17
-        case .heading3: 15
-        default: bodySize
+        case .heading1: .headingMedium
+        case .heading2, .heading3: .headingSmall
+        default: .bodyLarge
         }
     }
+
+    static func size(for block: BlockKind) -> CGFloat { type(for: block).size }
 
     static func font(block: BlockKind, bold: Bool, italic: Bool, code: Bool) -> NSFont {
         let size = size(for: block)
         if code { return .monospacedSystemFont(ofSize: size - 1, weight: bold ? .semibold : .regular) }
-        let weight: NSFont.Weight = block.isHeading ? (bold ? .heavy : .semibold) : (bold ? .bold : .regular)
+        // Headings and bold text are the 550 weight (SF Semibold); bold inside a heading goes one step up.
+        let weight: NSFont.Weight = block.isHeading ? (bold ? .bold : .semibold) : (bold ? .semibold : .regular)
         let font = NSFont.systemFont(ofSize: size, weight: weight)
         return italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font
+    }
+
+    /// Space above a heading, on the 4pt grid: more above bigger headings, so each heading sits
+    /// closer to the text it introduces than to the text before it.
+    static func spacingBefore(_ block: BlockKind) -> CGFloat {
+        switch block {
+        case .heading1: 12
+        case .heading2: 8
+        case .heading3: 4
+        default: 0
+        }
+    }
+
+    static func color(for block: BlockKind) -> NSColor {
+        block == .quote || block == .heading3 ? NSTokens.textSecondary : NSTokens.text
     }
 
     /// Attributes for new text in a block (used for typing and inserted lines).
     static func typingAttributes(for block: BlockKind) -> [NSAttributedString.Key: Any] {
         [.qnBlock: block.rawValue, .font: font(block: block, bold: false, italic: false, code: false),
-         .foregroundColor: block == .quote ? NSTokens.textSecondary : NSTokens.text,
+         .foregroundColor: color(for: block), .kern: type(for: block).kern,
          .paragraphStyle: paragraphStyle(for: block, indent: 0)]
     }
 
@@ -472,6 +491,7 @@ enum RichStyle {
         storage.removeAttribute(.backgroundColor, range: range)
         storage.addAttributes([.qnBlock: BlockKind.table.rawValue, .qnTableCell: table,
                                .paragraphStyle: cellParagraphStyle(table, row: row, column: column),
+                               .kern: TypeScale.bodyLarge.kern,
                                .foregroundColor: row == 0 ? NSTokens.textSecondary : NSTokens.text], range: range)
         storage.enumerateAttributes(in: range) { attrs, sub, _ in
             let code = attrs[.qnCode] != nil
@@ -486,10 +506,10 @@ enum RichStyle {
 
     static func paragraphStyle(for block: BlockKind, indent: CGFloat) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = Tokens.bodyLineSpacing // 13pt type on 22pt lines
+        // Exact Figma line heights: 22pt for body and heading/small, 25pt for heading/medium.
+        style.lineSpacing = type(for: block).lineSpacing(for: font(block: block, bold: false, italic: false, code: false))
+        style.paragraphSpacingBefore = spacingBefore(block)
         switch block {
-        case .heading1: style.paragraphSpacingBefore = 8
-        case .heading2, .heading3: style.paragraphSpacingBefore = 4
         case .quote:
             style.firstLineHeadIndent = 14
             style.headIndent = 14
@@ -533,11 +553,11 @@ enum RichStyle {
                 ? text.substring(to: prefixLength).size(withAttributes: [.font: font(block: block, bold: false, italic: false, code: false)]).width
                 : 0
             let checked = block == .checklist && RichDocument.isChecked(at: paragraph.location, in: storage) == true
-            let baseColor: NSColor = block == .quote || checked ? NSTokens.textSecondary : NSTokens.text
+            let baseColor: NSColor = checked ? NSTokens.textSecondary : color(for: block)
             storage.removeAttribute(.strikethroughStyle, range: full)
             storage.removeAttribute(.backgroundColor, range: full)
             storage.addAttributes([.paragraphStyle: paragraphStyle(for: block, indent: prefixWidth),
-                                   .foregroundColor: baseColor], range: full)
+                                   .foregroundColor: baseColor, .kern: type(for: block).kern], range: full)
 
             storage.enumerateAttributes(in: full) { attrs, range, _ in
                 let code = attrs[.qnCode] != nil

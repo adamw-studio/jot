@@ -84,8 +84,9 @@ enum Tokens {
     static let spacer3: CGFloat = 8                     // Spacers/spacer-3
     static let radiusL: CGFloat = 13                    // Radius/radius-l
 
-    /// body/large and heading/small use a 22pt line height on 13pt type.
-    static let bodyLineSpacing: CGFloat = 6
+    /// body/large and heading/small: 13pt type on an exact 22pt line. TextKit adds line spacing
+    /// below each line, so this is 22 minus the font's own line height (about 6.5pt for SF).
+    static let bodyLineSpacing: CGFloat = TypeScale.bodyLarge.lineSpacing
 }
 
 /// The app's theme setting. Applied app-wide through NSApp.appearance, so the main window,
@@ -140,14 +141,53 @@ enum GroupPalette {
     static func color(_ index: Int) -> Color { colors[index % colors.count] }
 }
 
+/// The type tokens from Figma (Foundation UI-2 › Typography), set in SF Pro rather than Inter.
+/// Sizes, line heights and letter spacing are Figma's; letter spacing there is a percentage of
+/// the size. Weights: Inter 450 → SF Regular; Inter 550 → SF Medium for interface labels and
+/// SF Semibold in note text, where it has to stand out from 13pt body copy.
+struct TypeScale {
+    let size: CGFloat
+    let lineHeight: CGFloat
+    /// Letter spacing in points.
+    let kern: CGFloat
+
+    init(size: CGFloat, lineHeight: CGFloat, tracking percent: CGFloat) {
+        self.size = size
+        self.lineHeight = lineHeight
+        kern = size * percent / 100
+    }
+
+    static let headingDisplay = TypeScale(size: 48, lineHeight: 56, tracking: -3)
+    static let headingLarge = TypeScale(size: 24, lineHeight: 32, tracking: -3)
+    static let headingMedium = TypeScale(size: 15, lineHeight: 25, tracking: -0.5)
+    static let headingSmall = TypeScale(size: 13, lineHeight: 22, tracking: -0.25)
+    static let bodyLarge = TypeScale(size: 13, lineHeight: 22, tracking: -0.25)
+    static let bodyMedium = TypeScale(size: 11, lineHeight: 16, tracking: 0.5)
+    static let bodySmall = TypeScale(size: 9, lineHeight: 14, tracking: 0.5)
+
+    /// The spacing TextKit needs below a line of `font` to make it exactly `lineHeight` tall.
+    func lineSpacing(for font: NSFont) -> CGFloat {
+        max(lineHeight - Self.naturalLineHeight(font), 0)
+    }
+
+    var lineSpacing: CGFloat { lineSpacing(for: .systemFont(ofSize: size)) }
+
+    static func naturalLineHeight(_ font: NSFont) -> CGFloat {
+        NSLayoutManager().defaultLineHeight(for: font)
+    }
+}
+
 extension Font {
     // Figma specifies Inter at weight 550 / 450; SF Pro at medium / regular is the closest system match.
-    static let headingSmall = Font.system(size: 13, weight: .medium)   // heading/small
-    static let headingLarge = Font.system(size: 24, weight: .medium)   // heading/large
-    static let bodyStrong = Font.system(size: 13, weight: .medium)     // body/large/strong
-    static let bodyRegular = Font.system(size: 13, weight: .regular)   // body/large/regular
-    static let listTitle = Font.system(size: 13, weight: .regular)
-    static let listMeta = Font.system(size: 11, weight: .regular)
+    static let headingLarge = Font.system(size: TypeScale.headingLarge.size, weight: .medium)   // heading/large
+    static let headingMedium = Font.system(size: TypeScale.headingMedium.size, weight: .medium) // heading/medium
+    static let headingSmall = Font.system(size: TypeScale.headingSmall.size, weight: .medium)   // heading/small
+    static let bodyStrong = Font.system(size: TypeScale.bodyLarge.size, weight: .medium)       // body/large/strong
+    static let bodyRegular = Font.system(size: TypeScale.bodyLarge.size, weight: .regular)     // body/large/regular
+    static let bodyMedium = Font.system(size: TypeScale.bodyMedium.size, weight: .regular)     // body/medium/regular
+    static let bodySmall = Font.system(size: TypeScale.bodySmall.size, weight: .regular)       // body/small/regular
+    static let listTitle = bodyRegular
+    static let listMeta = bodyMedium
 }
 
 extension View {
