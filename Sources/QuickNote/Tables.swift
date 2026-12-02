@@ -20,10 +20,26 @@ final class JotTable: NSObject {
 
     let columns: Int
     let alignments: [Alignment]
+    /// Columns as wide as their text (the ↔ control), instead of sharing the full width.
+    /// Saved as a compact delimiter row (`|---|---|`); full width is `| --- | --- |`.
+    let fitsContent: Bool
     let textTable = NSTextTable()
     private var blocks: [Int: NSTextTableBlock] = [:]
+    /// For a table that fits its content: each column's width, measured from its text on
+    /// every render (not part of the table's identity, so undo needn't restore it).
+    private(set) var columnWidths: [CGFloat] = []
 
-    init(columns: Int, alignments: [Alignment] = []) {
+    func setColumnWidths(_ widths: [CGFloat]) {
+        guard widths != columnWidths else { return }
+        columnWidths = widths
+        textTable.setValue(widths.reduce(0, +), type: .absoluteValueType, for: .width)
+        for (key, block) in blocks where widths.indices.contains(key % 1024) {
+            block.setValue(widths[key % 1024], type: .absoluteValueType, for: .width)
+        }
+    }
+
+    init(columns: Int, alignments: [Alignment] = [], fitsContent: Bool = false) {
+        self.fitsContent = fitsContent
         self.columns = max(columns, 1)
         self.alignments = (0..<max(columns, 1)).map { alignments.indices.contains($0) ? alignments[$0] : .none }
         super.init()
@@ -31,7 +47,7 @@ final class JotTable: NSObject {
         textTable.layoutAlgorithm = .fixedLayoutAlgorithm
         textTable.collapsesBorders = true
         textTable.hidesEmptyCells = false
-        textTable.setValue(100, type: .percentageValueType, for: .width)
+        if !fitsContent { textTable.setValue(100, type: .percentageValueType, for: .width) }
         textTable.setWidth(TableStyle.marginTop, type: .absoluteValueType, for: .margin, edge: .minY)
         textTable.setWidth(TableStyle.marginBottom, type: .absoluteValueType, for: .margin, edge: .maxY)
     }
@@ -41,7 +57,12 @@ final class JotTable: NSObject {
         let key = row * 1024 + column
         if let block = blocks[key] { return block }
         let block = NSTextTableBlock(table: textTable, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
-        block.setValue(100 / CGFloat(columns), type: .percentageValueType, for: .width)
+        if fitsContent {
+            let width = columnWidths.indices.contains(column) ? columnWidths[column] : TableStyle.minimumColumnWidth
+            block.setValue(width, type: .absoluteValueType, for: .width)
+        } else {
+            block.setValue(100 / CGFloat(columns), type: .percentageValueType, for: .width)
+        }
         block.setWidth(TableStyle.paddingX, type: .absoluteValueType, for: .padding, edge: .minX)
         block.setWidth(TableStyle.paddingX, type: .absoluteValueType, for: .padding, edge: .maxX)
         block.setWidth(TableStyle.paddingTop, type: .absoluteValueType, for: .padding, edge: .minY)
@@ -60,6 +81,7 @@ enum TableStyle {
     static let marginTop: CGFloat = 6
     static let marginBottom: CGFloat = 6
     static let radius: CGFloat = 8
+    static let minimumColumnWidth: CGFloat = 72
     static let lineBreak = "\u{2028}"
 }
 
@@ -138,9 +160,10 @@ enum TableText {
     }
 
     /// Builds a table's text from its cells' contents, row by row (each cell ends in a newline).
-    static func build(_ rows: [[NSAttributedString]], alignments: [JotTable.Alignment]) -> NSAttributedString {
+    static func build(_ rows: [[NSAttributedString]], alignments: [JotTable.Alignment],
+                      fitsContent: Bool = false) -> NSAttributedString {
         let columns = max(rows.map(\.count).max() ?? 1, 1)
-        let table = JotTable(columns: columns, alignments: alignments)
+        let table = JotTable(columns: columns, alignments: alignments, fitsContent: fitsContent)
         let attributes = cellAttributes(table)
         let out = NSMutableAttributedString()
         for row in rows {
@@ -226,7 +249,8 @@ extension RichMarkdown {
                 row.indices.contains(column) ? parseCell(row[column]) : NSAttributedString()
             }
         }
-        return (TableText.build(grid, alignments: alignments), end - start)
+        let compact = !lines[start + 1].trimmingCharacters(in: .whitespaces).contains(" ")
+        return (TableText.build(grid, alignments: alignments, fitsContent: compact), end - start)
     }
 
     private static func parseCell(_ raw: String) -> NSAttributedString {
@@ -263,7 +287,7 @@ extension RichMarkdown {
             }
         }
         var lines = [row(rows.first ?? [])]
-        lines.append(row(delimiter))
+        lines.append(span.table.fitsContent ? "|" + delimiter.joined(separator: "|") + "|" : row(delimiter))
         lines += rows.dropFirst().map(row)
         return lines
     }
@@ -272,6 +296,29 @@ extension RichMarkdown {
 // MARK: - Appearance
 
 extension RichStyle {
+    /// Sizes the columns of tables that fit their content: each as wide as its longest line
+    /// (at least `minimumColumnWidth`), scaled down together if the table would be wider than
+    /// the text.
+    static func fitTableColumns(in storage: NSTextStorage) {
+        let available = storage.layoutManagers.first?.textContainers.first?.size.width ?? 0
+        let maxWidth = available > 1 ? available : 600
+        let s = storage.string as NSString
+        let font = font(block: .text, bold: true, italic: false, code: false)
+        for span in TableText.spans(in: storage, touching: NSRange(location: 0, length: storage.length))
+        where span.table.fitsContent {
+            var widths = Array(repeating: TableStyle.minimumColumnWidth, count: span.table.columns)
+            for cell in span.cells.indices {
+                let lines = s.substring(with: span.content(cell, in: s)).components(separatedBy: TableStyle.lineBreak)
+                let text = lines.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+                let column = span.column(of: cell)
+                widths[column] = max(widths[column], ceil(text) + 2 * TableStyle.paddingX + 2)
+            }
+            let total = widths.reduce(0, +)
+            if total > maxWidth { widths = widths.map { floor($0 * maxWidth / total) } }
+            span.table.setColumnWidths(widths)
+        }
+    }
+
     static func cellParagraphStyle(_ table: JotTable, row: Int, column: Int) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = Tokens.bodyLineSpacing
@@ -394,13 +441,14 @@ enum TableEditing {
     }
 
     static func rebuild(_ span: TableSpan, in textView: NSTextView, action: String,
-                        alignments: [JotTable.Alignment]? = nil,
+                        alignments: [JotTable.Alignment]? = nil, fitsContent: Bool? = nil,
                         cell: (_ rows: Int, _ columns: Int) -> Int?,
                         _ change: (inout [[NSAttributedString]]) -> Void) {
         guard let storage = textView.textStorage else { return }
         var grid = TableText.grid(of: span, in: storage)
         change(&grid)
-        let text = TableText.build(grid, alignments: alignments ?? span.table.alignments)
+        let text = TableText.build(grid, alignments: alignments ?? span.table.alignments,
+                                   fitsContent: fitsContent ?? span.table.fitsContent)
         let columns = max(grid.map(\.count).max() ?? 1, 1)
         replace(span, with: text, in: textView, action: action, cell: cell(grid.count, columns))
     }
@@ -511,6 +559,14 @@ enum TableEditing {
         var alignments = span.table.alignments
         alignments[column] = alignment
         rebuild(span, in: textView, action: "Align Column", alignments: alignments, cell: { _, _ in column }) { _ in }
+    }
+
+    /// The ↔ control: columns as wide as their text, or sharing the full width.
+    static func setFitsContent(_ span: TableSpan, _ fits: Bool, in textView: NSTextView) {
+        guard span.table.fitsContent != fits else { return }
+        let cell = context(in: textView).map(\.cell)
+        rebuild(span, in: textView, action: fits ? "Fit Table to Content" : "Full-Width Table", fitsContent: fits,
+                cell: { _, _ in cell }) { _ in }
     }
 
     // MARK: Keys
@@ -673,13 +729,14 @@ final class TableHandles {
     private let rowGrip = TableHandleView(kind: .row)
     private let columnPill = TableHandleView(kind: .column)
     private let more = TableHandleView(kind: .more)
+    private let resize = TableHandleView(kind: .resize)
     private let dropIndicator = NSView()
     private var table: JotTable?
     private var row = 0, column = 0
 
     init(textView: NSTextView) {
         self.textView = textView
-        for handle in [rowGrip, columnPill, more] {
+        for handle in [rowGrip, columnPill, more, resize] {
             handle.isHidden = true
             textView.addSubview(handle)
         }
@@ -689,6 +746,12 @@ final class TableHandles {
         rowGrip.onClick = { [weak self] in self?.openRowMenu() }
         columnPill.onClick = { [weak self] in self?.openColumnMenu() }
         more.onClick = { [weak self] in self?.openTableMenu() }
+        resize.onClick = { [weak self] in
+            guard let self, let textView = self.textView, let span = self.currentSpan() else { return }
+            TableEditing.setFitsContent(span, !span.table.fitsContent, in: textView)
+            self.table = TableText.span(at: span.range.location, in: textView.textStorage!)?.table
+            self.refresh()
+        }
         rowGrip.onDrag = { [weak self] point, phase in self?.dragRow(to: point, phase) }
         dropIndicator.wantsLayer = true
         dropIndicator.layer?.cornerRadius = 1
@@ -718,7 +781,7 @@ final class TableHandles {
     func hide() {
         guard !menuOpen, !rowGrip.dragging else { return }
         table = nil
-        for handle in [rowGrip, columnPill, more] { handle.isHidden = true }
+        for handle in [rowGrip, columnPill, more, resize] { handle.isHidden = true }
     }
 
     /// Re-places the handles after the text changed (or hides them if their table is gone).
@@ -742,7 +805,9 @@ final class TableHandles {
         rowGrip.frame = NSRect(x: outer.minX + 1, y: rowRect.midY - 10, width: 9, height: 20).integral
         columnPill.frame = NSRect(x: columnRect.midX - 12, y: outer.minY - 5, width: 24, height: 10).integral
         more.frame = NSRect(x: outer.maxX - 30, y: outer.minY - 8, width: 24, height: 16).integral
-        for handle in [rowGrip, columnPill, more] { handle.isHidden = false }
+        resize.frame = NSRect(x: outer.maxX - 30, y: outer.maxY - 8, width: 24, height: 16).integral
+        resize.toolTip = table.fitsContent ? "Make full width" : "Fit to content"
+        for handle in [rowGrip, columnPill, more, resize] { handle.isHidden = false }
     }
 
     private func currentSpan() -> TableSpan? {
@@ -821,6 +886,11 @@ final class TableHandles {
             item("Add Row", "plus") { TableEditing.insertRow($0, at: $0.rows, in: $1) },
             item("Add Column", "plus") { TableEditing.insertColumn($0, at: $0.table.columns, in: $1) },
             .divider,
+            item("Full Width", "arrow.left.and.right", checked: table?.fitsContent == false) { TableEditing.setFitsContent($0, false, in: $1) },
+            item("Fit to Content", "arrow.right.and.line.vertical.and.arrow.left", checked: table?.fitsContent == true) {
+                TableEditing.setFitsContent($0, true, in: $1)
+            },
+            .divider,
             item("Delete Table", "trash", destructive: true) { span, textView in TableEditing.deleteTable(span, in: textView) },
         ])
     }
@@ -856,7 +926,7 @@ final class TableHandles {
 
 /// One table handle: a small bordered pill with dots, darker on hover and while its menu is open.
 final class TableHandleView: NSView {
-    enum Kind { case row, column, more }
+    enum Kind { case row, column, more, resize }
     enum DragPhase { case moved, ended }
 
     let kind: Kind
@@ -896,11 +966,26 @@ final class TableHandleView: NSView {
         shape.lineWidth = 1
         shape.stroke()
         NSTokens.textSecondary.setFill()
+        if kind == .resize {
+            NSBezierPath.defaultLineWidth = 1
+            let path = NSBezierPath()
+            let y = bounds.midY, left = bounds.midX - 6, right = bounds.midX + 6
+            path.move(to: NSPoint(x: left, y: y)); path.line(to: NSPoint(x: right, y: y))
+            path.move(to: NSPoint(x: left + 3, y: y - 3)); path.line(to: NSPoint(x: left, y: y)); path.line(to: NSPoint(x: left + 3, y: y + 3))
+            path.move(to: NSPoint(x: right - 3, y: y - 3)); path.line(to: NSPoint(x: right, y: y)); path.line(to: NSPoint(x: right - 3, y: y + 3))
+            path.lineWidth = 1.25
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            NSTokens.textSecondary.setStroke()
+            path.stroke()
+            return
+        }
         let dot: CGFloat = 2
         let points: [NSPoint] = switch kind {
         case .row: [-1, 0, 1].flatMap { dy in [-1.5, 1.5].map { NSPoint(x: bounds.midX + $0, y: bounds.midY + dy * 4) } }
         case .column: [-1, 0, 1].flatMap { dx in [-1.5, 1.5].map { NSPoint(x: bounds.midX + dx * 4, y: bounds.midY + $0) } }
         case .more: [-1, 0, 1].map { NSPoint(x: bounds.midX + $0 * 5, y: bounds.midY) }
+        case .resize: []
         }
         for p in points {
             NSBezierPath(ovalIn: NSRect(x: p.x - dot / 2, y: p.y - dot / 2, width: dot, height: dot)).fill()

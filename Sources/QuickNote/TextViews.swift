@@ -374,6 +374,8 @@ struct RichTextEditor: NSViewRepresentable {
                   textView.window?.firstResponder === textView
             else { return setSelectionRect(nil) }
             let range = textView.selectedRange()
+            // While Jot's right-click menu is open, it's the only thing showing.
+            guard !EditorContextMenu.isOpen else { return setSelectionRect(nil) }
             guard range.length > 0, let noteLayout = layout as? NoteLayoutManager else { return setSelectionRect(nil) }
             // The highlighted lines as drawn (not AppKit's line boxes, which run to the edge).
             let origin = textView.textContainerOrigin
@@ -461,8 +463,21 @@ final class RichTextView: NoteTextView {
             window?.makeFirstResponder(nil)
             return
         }
+        if event.modifierFlags.contains(.control), isEditable {   // Control-click: same as a right-click
+            return EditorContextMenu.open(for: event, in: self)
+        }
         if RichEditing.toggleCheckbox(at: point, in: self) { return }
         super.mouseDown(with: event)
+    }
+
+    /// Right-click opens Jot's own menu (and only that: no format bar over it).
+    override func rightMouseDown(with event: NSEvent) {
+        guard isEditable else { return super.rightMouseDown(with: event) }
+        EditorContextMenu.open(for: event, in: self)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        isEditable ? nil : super.menu(for: event)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

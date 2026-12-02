@@ -71,6 +71,21 @@ enum BlockKind: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The keyboard shortcut shown next to the type in menus.
+    var shortcut: String? {
+        switch self {
+        case .text: "⌥⌘0"
+        case .heading1: "⌥⌘1"
+        case .heading2: "⌥⌘2"
+        case .heading3: "⌥⌘3"
+        case .numbered: "⇧⌘7"
+        case .bullet: "⇧⌘8"
+        case .checklist: "⇧⌘9"
+        case .table: "⌥⌘T"
+        case .quote: nil
+        }
+    }
+
     var isHeading: Bool { [.heading1, .heading2, .heading3].contains(self) }
     var isList: Bool { [.bullet, .numbered, .checklist].contains(self) }
 }
@@ -489,6 +504,7 @@ enum RichStyle {
     static func render(_ storage: NSTextStorage) {
         let s = storage.string as NSString
         guard s.length > 0 else { return }
+        fitTableColumns(in: storage)
         var currentTable: JotTable?
         var cellIndex = 0
         for paragraph in RichDocument.paragraphs(in: s, touching: NSRange(location: 0, length: s.length)) {

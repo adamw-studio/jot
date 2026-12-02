@@ -38,6 +38,7 @@ enum TableSelfTest {
             "Intro\n| a | b |\n| :--- | ---: |\n| **x** | `y` |\nAfter\n",
             "| h |\n| :---: |\n| one<br>two |\n| a \\| b |\n",
             "| a | b |\n| --- | --- |\n|  | x |\n\n\nend",
+            "| fit | b |\n|:---|---:|\n| x | y |\n",
             "| a |\n| --- |\n| x |\nnot \\| a row\n",
         ]
         for (i, sample) in samples.enumerated() {
@@ -45,7 +46,7 @@ enum TableSelfTest {
             check(out == sample, "round trip sample \(i)", "\n--- in\n\(sample)\n--- out\n\(out)")
         }
         // Rows with a missing cell are padded; a table at the very end gains its newline.
-        check(roundTrip("a|b\n-|-\n1|") == "| a | b |\n| --- | --- |\n| 1 |  |\n", "normalises a loose table",
+        check(roundTrip("a|b\n-|-\n1|") == "| a | b |\n|---|---|\n| 1 |  |\n", "normalises a loose table (compact = fit)",
               roundTrip("a|b\n-|-\n1|"))
         // A table that ends the note gains a trailing newline (its last cell always has one).
         check(roundTrip("| a |\n| --- |") == "| a |\n| --- |\n", "table at the very end")
@@ -177,6 +178,36 @@ enum TableSelfTest {
         type("After")
         check(markdown.hasSuffix("|\nAfter"), "text after a table stays text", markdown)
 
+        // Right-click: Jot's menu opens and the cursor moves to the click (no word selected).
+        if let layout = textView.layoutManager, let container = textView.textContainer {
+            let word = layout.boundingRect(forGlyphRange: NSRange(location: 1, length: 1), in: container)
+            let inWindow = textView.convert(NSPoint(x: word.midX, y: word.midY), to: nil)
+            if let event = NSEvent.mouseEvent(with: .rightMouseDown, location: inWindow, modifierFlags: [], timestamp: 0,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                textView.rightMouseDown(with: event)
+                settle()
+                let titles = OverlayCenter.shared.dropdown?.entries.compactMap { entry -> String? in
+                    if case .item(let item) = entry { return item.title } else { return nil }
+                } ?? []
+                check(EditorContextMenu.isOpen && titles.contains("Bold") && titles.contains("Heading 1")
+                      && textView.selectedRange().length == 0, "right-click opens Jot's menu only", "\(titles)")
+                OverlayCenter.shared.close()
+                settle()
+            }
+        }
+
+        // ↔: fit to content and back.
+        if let s = TableText.spans(in: textView.textStorage!, touching: NSRange(location: 0, length: textView.textStorage!.length)).first,
+           let layout = textView.layoutManager as? NoteLayoutManager, let wide = layout.tableFrame(s)?.rect.width {
+            TableEditing.setFitsContent(s, true, in: textView); settle()
+            let fitted = TableText.spans(in: textView.textStorage!, touching: NSRange(location: 0, length: textView.textStorage!.length)).first
+            let narrow = fitted.flatMap { layout.tableFrame($0)?.rect.width } ?? 0
+            check(markdown.contains("|---|---|---:|") && narrow < wide && narrow > 0, "fit to content (\(Int(wide)) → \(Int(narrow))pt)", markdown)
+            fitSnapshot(host: host, path: path.replacingOccurrences(of: ".png", with: "-fit.png"))
+            if let f = fitted { TableEditing.setFitsContent(f, false, in: textView); settle() }
+            check(markdown.contains("| --- | --- | ---: |"), "back to full width", markdown)
+        }
+
         snapshotPicture(textView: textView, host: host, path: path)
 
         // Backspace in an empty table removes it.
@@ -207,6 +238,12 @@ enum TableSelfTest {
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         print("wrote", path)
+    }
+
+    private static func fitSnapshot(host: NSView, path: String) {
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
 
     private static func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
