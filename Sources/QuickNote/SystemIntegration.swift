@@ -3,12 +3,12 @@ import Carbon.HIToolbox
 import ServiceManagement
 import SwiftUI
 
-/// System-wide ⌃⌥N: opens the quick-capture panel from any app. Uses the Carbon hot-key API,
+/// System-wide ⌥J: opens the quick-capture panel from any app. Uses the Carbon hot-key API,
 /// which needs no Accessibility permission.
 @MainActor
 enum GlobalHotKey {
     static let storageKey = "captureShortcutEnabled"
-    static let display = "⌃⌥N"
+    static let display = "⌥J"
 
     /// What the shortcut does; set by the menu bar item, which has access to `openWindow`.
     static var action: (() -> Void)?
@@ -31,7 +31,7 @@ enum GlobalHotKey {
         }
         guard hotKey == nil else { return }
         let id = EventHotKeyID(signature: OSType(0x514E_4F54), id: 1) // "QNOT"
-        let status = RegisterEventHotKey(UInt32(kVK_ANSI_N), UInt32(controlKey | optionKey), id,
+        let status = RegisterEventHotKey(UInt32(kVK_ANSI_J), UInt32(optionKey), id,
                                          GetApplicationEventTarget(), 0, &hotKey)
         if status != noErr { NSLog("Quick capture shortcut \(display) unavailable (\(status)); another app may use it.") }
     }
@@ -61,7 +61,7 @@ enum LaunchAtLogin {
     }
 }
 
-/// The floating quick-capture panel (⌃⌥N). Built in AppKit and owned by the app, so it opens
+/// The floating quick-capture panel (⌥J). Built in AppKit and owned by the app, so it opens
 /// whether or not any SwiftUI window is open. Spotlight-like: centred near the top of the
 /// screen; Esc, clicking elsewhere or saving closes it; it starts empty each time.
 @MainActor

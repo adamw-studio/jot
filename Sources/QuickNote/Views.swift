@@ -1067,7 +1067,7 @@ private struct WithinWindowBlur: NSViewRepresentable {
     func updateNSView(_ nsView: BlurView, context: Context) {}
 }
 
-// MARK: - Quick capture (menu bar popover and ⌃⌥N panel)
+// MARK: - Quick capture (menu bar popover and ⌥J panel)
 
 /// Capture a note without opening the main window. Same surfaces as the main window: the grey
 /// window background, a bordered white card to write in, 24pt controls and 30pt recent rows.

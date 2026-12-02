@@ -35,7 +35,7 @@ struct QuickNoteApp: App {
         _store = State(initialValue: store)
         TextSelectionStyle.install()
         FieldEditingDismissal.install()
-        // ⌃⌥N opens the capture panel from anywhere, with or without a window open.
+        // ⌥J opens the capture panel from anywhere, with or without a window open.
         CapturePanel.shared.store = store
         GlobalHotKey.action = { CapturePanel.shared.toggle() }
         let enabled = UserDefaults.standard.object(forKey: GlobalHotKey.storageKey) as? Bool ?? true
