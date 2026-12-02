@@ -75,27 +75,43 @@ final class RichFormatter {
     }
 }
 
-/// Floats above selected text: inline formats, then the paragraph's type as a dropdown.
+/// Floats above selected text. Two soft wells: the paragraph's type as a dropdown, then the
+/// inline formats. A format that's on is a raised pill, so what's applied reads at a glance.
 struct FormatBar: View {
     let formatter: RichFormatter
 
-    static let blockMenuWidth: CGFloat = 132
-    static let size = CGSize(width: 4 * Layout.iconButton + 3 * 2 + 9 + blockMenuWidth + 8, height: Layout.iconButton + 8)
+    static let blockMenuWidth: CGFloat = 156
+    /// Inside a well, controls sit 2pt from its edge and 2pt apart.
+    static let wellInset: CGFloat = 2
+    static let padding: CGFloat = 4
+    static let gap: CGFloat = 4
+    private static let inlineWellWidth = 4 * Layout.iconButton + 3 * wellInset + 2 * wellInset
+    static let size = CGSize(
+        width: padding * 2 + blockMenuWidth + gap + inlineWellWidth,
+        height: padding * 2 + Layout.iconButton + wellInset * 2
+    )
 
     var body: some View {
-        HStack(spacing: 2) {
-            button("bold", "Bold (⌘B)", .bold)
-            button("italic", "Italic (⌘I)", .italic)
-            button("strikethrough", "Strikethrough (⇧⌘X)", .strikethrough)
-            button("chevron.left.forwardslash.chevron.right", "Code (⌘E)", .code)
-            Tokens.border.frame(width: 1, height: 14).padding(.horizontal, 4)
-            BlockMenu(formatter: formatter)
-                .frame(width: Self.blockMenuWidth)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        HStack(spacing: Self.gap) {
+            FormatWell {
+                BlockMenu(formatter: formatter)
+                    .frame(width: Self.blockMenuWidth - Self.wellInset * 2)
+            }
+            FormatWell {
+                button("bold", "Bold (⌘B)", .bold)
+                button("italic", "Italic (⌘I)", .italic)
+                button("strikethrough", "Strikethrough (⇧⌘X)", .strikethrough)
+                button("chevron.left.forwardslash.chevron.right", "Code (⌘E)", .code)
+            }
         }
-        .padding(4)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Tokens.bg))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Tokens.border, lineWidth: 1))
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+        .padding(Self.padding)
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background(shape.fill(Tokens.bg))
+        .overlay(shape.strokeBorder(Tokens.border, lineWidth: 1))
+        // A tight shadow for the edge plus a soft one for lift.
+        .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
         // Clicking the bar must not end editing (which would drop the selection).
         .onHover { FieldEditingDismissal.pointerOverFormatBar = $0 }
         .onDisappear { FieldEditingDismissal.pointerOverFormatBar = false }
@@ -105,6 +121,30 @@ struct FormatBar: View {
         Button { formatter.toggle(style) } label: { Image(systemName: symbol) }
             .buttonStyle(FormatToggleStyle(isOn: formatter.active.contains(style)))
             .help(help)
+    }
+}
+
+/// A recessed group of controls inside the format bar.
+private struct FormatWell<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: FormatBar.wellInset) { content }
+            .padding(FormatBar.wellInset)
+            .background(
+                RoundedRectangle(cornerRadius: Layout.iconRadius + FormatBar.wellInset, style: .continuous)
+                    .fill(Tokens.tile)
+            )
+    }
+}
+
+/// The "on" look inside a well: a lighter pill with a hairline shadow, as if raised.
+private struct RaisedPill: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: Layout.iconRadius, style: .continuous)
+            .fill(Tokens.raised)
+            .shadow(color: .black.opacity(0.08), radius: 0.5, y: 0.5)
+            .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
     }
 }
 
@@ -127,7 +167,11 @@ private struct BlockMenu: View {
                 })
             }
         } label: { open in
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: formatter.block.symbol)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Tokens.textSecondary)
+                    .frame(width: 14)
                 Text(formatter.block.label)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Tokens.text)
@@ -140,12 +184,17 @@ private struct BlockMenu: View {
             }
             .padding(.horizontal, 8)
             .frame(height: Layout.iconButton)
-            .background(
-                RoundedRectangle(cornerRadius: Layout.iconRadius, style: .continuous)
-                    .fill(open ? Tokens.rowSelected : (hovering ? Tokens.rowHover : .clear))
-            )
+            .background {
+                if open {
+                    RaisedPill()
+                } else {
+                    RoundedRectangle(cornerRadius: Layout.iconRadius, style: .continuous)
+                        .fill(hovering ? Tokens.tileHover : .clear)
+                }
+            }
             .contentShape(Rectangle())
             .animation(Motion.hover, value: hovering)
+            .animation(Motion.easeOut(0.15), value: open)
         }
         .onHover { hovering = $0 }
         .help("Turn into…")
@@ -167,16 +216,21 @@ private struct FormatToggleStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: Layout.iconGlyph, weight: isOn ? .semibold : .regular))
-                .foregroundStyle(isOn ? Tokens.text : (hovering ? Tokens.textSecondary : Tokens.textTertiary))
+                .font(.system(size: 13, weight: isOn ? .semibold : .medium))
+                .foregroundStyle(isOn ? Tokens.text : (hovering ? Tokens.text : Tokens.textSecondary))
                 .frame(width: Layout.iconButton, height: Layout.iconButton)
-                .background(
-                    RoundedRectangle(cornerRadius: Layout.iconRadius, style: .continuous)
-                        .fill(configuration.isPressed || isOn ? Tokens.rowSelected : (hovering ? Tokens.rowHover : .clear))
-                )
+                .background {
+                    if isOn {
+                        RaisedPill().transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    } else if hovering || configuration.isPressed {
+                        RoundedRectangle(cornerRadius: Layout.iconRadius, style: .continuous)
+                            .fill(Tokens.tileHover)
+                    }
+                }
                 .contentShape(Rectangle())
                 .pressFeedback(configuration.isPressed, scale: 0.94)
                 .animation(Motion.hover, value: hovering)
+                .animation(Motion.easeOut(0.15), value: isOn)
                 .onHover { hovering = $0 }
         }
     }

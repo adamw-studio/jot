@@ -64,6 +64,8 @@ enum Tokens {
     static let tile = Color(light: rgb(0x000000, 0.045), dark: rgb(0xFFFFFF, 0.06))
     static let tileHover = Color(light: rgb(0x000000, 0.07), dark: rgb(0xFFFFFF, 0.09))
     static let tileActive = Color(light: rgb(0x000000, 0.11), dark: rgb(0xFFFFFF, 0.14))
+    /// A control raised out of a `tile` well (the format bar's "on" pill).
+    static let raised = Color(light: rgb(0xFFFFFF), dark: rgb(0x4A4A4A))
 
     /// Text selection highlight: a light neutral wash rather than the strong tint-derived grey.
     static let selection = NSColor(name: nil) { appearance in
