@@ -119,15 +119,14 @@ private struct BlockMenu: View {
     ]
 
     var body: some View {
-        Menu {
-            Picker("Turn into", selection: Binding(get: { formatter.block }, set: { formatter.setBlock($0) })) {
-                ForEach(BlockKind.allCases) { kind in
-                    let hint = Self.shortcuts[kind].map { "    \($0)" } ?? ""
-                    Label(kind.label + hint, systemImage: kind.symbol).tag(kind)
-                }
+        DropdownTrigger(id: "block", minWidth: 200, style: { _ in PressableButtonStyle(scale: 0.97) }) {
+            BlockKind.allCases.map { kind in
+                .item(DropdownItem(title: kind.label, icon: kind.symbol, shortcut: Self.shortcuts[kind],
+                                   checked: formatter.block == kind) {
+                    formatter.setBlock(kind)
+                })
             }
-            .pickerStyle(.inline)
-        } label: {
+        } label: { open in
             HStack(spacing: 4) {
                 Text(formatter.block.label)
                     .font(.system(size: 13, weight: .medium))
@@ -137,18 +136,17 @@ private struct BlockMenu: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(Tokens.textSecondary)
+                    .rotationEffect(.degrees(open ? 180 : 0))
             }
             .padding(.horizontal, 8)
             .frame(height: Layout.iconButton)
             .background(
                 RoundedRectangle(cornerRadius: Layout.iconRadius, style: .continuous)
-                    .fill(hovering ? Tokens.rowHover : .clear)
+                    .fill(open ? Tokens.rowSelected : (hovering ? Tokens.rowHover : .clear))
             )
             .contentShape(Rectangle())
+            .animation(Motion.hover, value: hovering)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .onHover { hovering = $0 }
         .help("Turn into…")
     }

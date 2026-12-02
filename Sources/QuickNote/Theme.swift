@@ -206,7 +206,9 @@ enum FieldEditingDismissal {
     static var pointerOverFormatBar = false
 
     static func handle(_ event: NSEvent) {
-        guard !pointerOverFormatBar,
+        // An open dropdown or modal handles its own clicks; ending editing would drop the
+        // selection a format-bar dropdown acts on.
+        guard !pointerOverFormatBar, !OverlayCenter.shared.isActive,
               let window = event.window,
               let editor = window.firstResponder as? NSTextView,
               let content = window.contentView
@@ -295,17 +297,20 @@ struct PressableButtonStyle: ButtonStyle {
 
 /// Compact text button (24pt, 8pt corners, 13pt medium) on the same scale as the icon buttons.
 /// `prominent` fills it with the text colour for the one primary action in a view (Save, Group).
+/// `destructive` fills it red for a confirmed delete.
 struct CompactButtonStyle: ButtonStyle {
     var prominent = false
+    var destructive = false
 
     func makeBody(configuration: Configuration) -> some View {
-        CompactButtonBody(configuration: configuration, prominent: prominent)
+        CompactButtonBody(configuration: configuration, prominent: prominent, destructive: destructive)
     }
 }
 
 private struct CompactButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let prominent: Bool
+    let destructive: Bool
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
 
@@ -313,17 +318,19 @@ private struct CompactButtonBody: View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         configuration.label
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(prominent ? Tokens.bg : Tokens.text)
+            .foregroundStyle(destructive ? .white : (prominent ? Tokens.bg : Tokens.text))
             .padding(.horizontal, 10)
             .frame(height: 24)
             .background(
                 shape.fill(
-                    prominent
+                    destructive
+                        ? Color(nsColor: .systemRed).opacity(configuration.isPressed ? 0.75 : (hovering ? 0.88 : 1))
+                        : prominent
                         ? Tokens.text.opacity(configuration.isPressed ? 0.75 : (hovering ? 0.85 : 1))
                         : (configuration.isPressed ? Tokens.rowSelected : (hovering ? Tokens.rowHover : Tokens.bg))
                 )
             )
-            .overlay(prominent ? nil : shape.strokeBorder(Tokens.border, lineWidth: 1))
+            .overlay(prominent || destructive ? nil : shape.strokeBorder(Tokens.border, lineWidth: 1))
             .opacity(isEnabled ? 1 : 0.35)
             .contentShape(shape)
             .pressFeedback(configuration.isPressed && isEnabled)

@@ -40,14 +40,6 @@ struct ContentView: View {
     @Environment(NoteStore.self) private var store
     @AppStorage(AppearanceMode.storageKey) private var appearance: AppearanceMode = .light
     @AppStorage("sidebarWidth") private var storedSidebarWidth: Double = Layout.sidebarWidth
-    @State private var groupName = ""
-    @Environment(\.undoManager) private var undoManager
-
-    private var deleteDialogTitle: String {
-        let ids = store.pendingDeleteIDs ?? []
-        if ids.count == 1 { return "Delete “\(store.note(ids[0])?.displayTitle ?? "")”?" }
-        return "Delete \(ids.count) notes?"
-    }
 
     private var sidebarWidth: CGFloat {
         min(max(storedSidebarWidth, Layout.sidebarWidthRange.lowerBound), Layout.sidebarWidthRange.upperBound)
@@ -74,6 +66,8 @@ struct ContentView: View {
                     .offset(x: sidebarWidth - SidebarResizeHandle.hitWidth / 2 - Layout.margin / 2)
                     .padding(.vertical, Layout.margin)
             }
+            .coordinateSpace(.named(OverlayCenter.space))
+            .overlay { OverlayHost() }
             .ignoresSafeArea()
         }
         .background(FocusGuard())
@@ -90,53 +84,6 @@ struct ContentView: View {
         .frame(minWidth: 700, minHeight: 460)
         .onChange(of: appearance, initial: true) { appearance.apply() }
         .modifier(ProvideOpenWindow())
-        .alert("New Group", isPresented: Binding(
-            get: { store.pendingGroupNoteIDs != nil },
-            set: { if !$0 { store.pendingGroupNoteIDs = nil } }
-        )) {
-            TextField("Group name", text: $groupName)
-            Button("Create") {
-                if let ids = store.pendingGroupNoteIDs {
-                    withAnimation(.snappy) { store.createGroup(named: groupName, with: ids) }
-                }
-                store.pendingGroupNoteIDs = nil
-            }
-            .keyboardShortcut(.defaultAction)
-            Button("Cancel", role: .cancel) { store.pendingGroupNoteIDs = nil }
-        } message: {
-            let n = store.pendingGroupNoteIDs?.count ?? 0
-            Text(n == 1 ? "Name a group for this note." : "Name a group for these \(n) notes.")
-        }
-        .alert("Rename Group", isPresented: Binding(
-            get: { store.pendingRenameGroupID != nil },
-            set: { if !$0 { store.pendingRenameGroupID = nil } }
-        )) {
-            TextField("Group name", text: $groupName)
-            Button("Rename") {
-                if let id = store.pendingRenameGroupID { store.renameGroup(id, to: groupName) }
-                store.pendingRenameGroupID = nil
-            }
-            .keyboardShortcut(.defaultAction)
-            Button("Cancel", role: .cancel) { store.pendingRenameGroupID = nil }
-        }
-        .onChange(of: store.pendingGroupNoteIDs) { groupName = "" }
-        .onChange(of: store.pendingRenameGroupID) { groupName = store.group(store.pendingRenameGroupID)?.name ?? "" }
-        .confirmationDialog(
-            deleteDialogTitle,
-            isPresented: Binding(
-                get: { store.pendingDeleteIDs != nil },
-                set: { if !$0 { store.pendingDeleteIDs = nil } }
-            )
-        ) {
-            Button((store.pendingDeleteIDs?.count ?? 0) > 1 ? "Delete Notes" : "Delete Note", role: .destructive) {
-                if let ids = store.pendingDeleteIDs {
-                    withAnimation(.snappy) { store.delete(ids, undoManager: undoManager) }
-                }
-                store.pendingDeleteIDs = nil
-            }
-        } message: {
-            Text("You can undo this with ⌘Z.")
-        }
         .background(NoteListKeys())
     }
 }
@@ -288,6 +235,7 @@ struct NoteListKeys: NSViewRepresentable {
         /// Returns true when the key was used.
         private func handle(_ event: NSEvent) -> Bool {
             guard let store, let window, event.window === window,
+                  !OverlayCenter.shared.isActive, // a dropdown or modal has the keys
                   !(window.firstResponder is NSTextView) // typing in a field or the note: leave keys alone
             else { return false }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -320,28 +268,25 @@ struct SettingsButton: View {
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
 
     var body: some View {
-        Menu {
-            Picker("Appearance", selection: $appearance) {
-                ForEach(AppearanceMode.allCases) { mode in
-                    Label(mode.label, systemImage: mode.icon).tag(mode)
-                }
+        DropdownTrigger(id: "settings", style: { GhostIconButtonStyle(active: $0) }) {
+            var entries: [DropdownEntry] = [.header("Appearance")]
+            for mode in AppearanceMode.allCases {
+                entries.append(.item(DropdownItem(title: mode.label, icon: mode.icon, checked: appearance == mode) {
+                    appearance = mode
+                }))
             }
-            .pickerStyle(.inline)
-
-            Divider()
-
-            Toggle("Quick Capture Shortcut (\(GlobalHotKey.display))", isOn: $shortcutEnabled)
-            Toggle("Launch at Login", isOn: Binding(
-                get: { launchAtLogin },
-                set: { launchAtLogin = LaunchAtLogin.set($0) }
-            ))
-        } label: {
+            entries.append(.divider)
+            entries.append(.item(DropdownItem(title: "Quick Capture Shortcut", icon: "keyboard",
+                                              shortcut: GlobalHotKey.display, checked: shortcutEnabled) {
+                shortcutEnabled.toggle()
+            }))
+            entries.append(.item(DropdownItem(title: "Launch at Login", icon: "power", checked: launchAtLogin) {
+                launchAtLogin = LaunchAtLogin.set(!launchAtLogin)
+            }))
+            return entries
+        } label: { _ in
             Image(systemName: "gearshape")
         }
-        .menuStyle(.button)
-        .buttonStyle(GhostIconButtonStyle())
-        .menuIndicator(.hidden)
-        .fixedSize()
         .help("Settings")
         .onChange(of: shortcutEnabled) { GlobalHotKey.setEnabled(shortcutEnabled) }
         .onAppear { launchAtLogin = LaunchAtLogin.isEnabled }
@@ -350,24 +295,28 @@ struct SettingsButton: View {
 
 /// The app's single icon-button style: borderless, 24pt, 13pt glyph, rounded hover fill.
 /// Used everywhere (sidebar toolbar, menus, editor actions) so every icon button matches.
+/// `active` keeps the pressed fill while the button's dropdown is open.
 struct GhostIconButtonStyle: ButtonStyle {
+    var active = false
+
     func makeBody(configuration: Configuration) -> some View {
-        GhostIconBody(configuration: configuration)
+        GhostIconBody(configuration: configuration, active: active)
     }
 }
 
 private struct GhostIconBody: View {
     let configuration: ButtonStyleConfiguration
+    let active: Bool
     @State private var hovering = false
 
     var body: some View {
         configuration.label
             .font(.system(size: Layout.iconGlyph, weight: .regular))
-            .foregroundStyle(hovering ? Tokens.textSecondary : Tokens.textTertiary)
+            .foregroundStyle(hovering || active ? Tokens.textSecondary : Tokens.textTertiary)
             .frame(width: Layout.iconButton, height: Layout.iconButton)
             .background(
                 RoundedRectangle(cornerRadius: Layout.iconRadius, style: .continuous)
-                    .fill(configuration.isPressed ? Tokens.rowSelected : (hovering ? Tokens.rowHover : .clear))
+                    .fill(configuration.isPressed || active ? Tokens.rowSelected : (hovering ? Tokens.rowHover : .clear))
             )
             .contentShape(Rectangle())
             .pressFeedback(configuration.isPressed, scale: 0.94)
@@ -623,21 +572,15 @@ struct SortMenu: View {
     @Environment(NoteStore.self) private var store
 
     var body: some View {
-        @Bindable var store = store
-        Menu {
-            Picker("Sort By", selection: $store.sort) {
-                ForEach(SortOrder.allCases) { order in
-                    Label(order.label, systemImage: order.icon).tag(order)
-                }
+        DropdownTrigger(id: "sort", alignment: .trailing, style: { GhostIconButtonStyle(active: $0) }) {
+            [.header("Sort By")] + SortOrder.allCases.map { order in
+                .item(DropdownItem(title: order.label, icon: order.icon, checked: store.sort == order) {
+                    withAnimation(.snappy) { store.sort = order }
+                })
             }
-            .pickerStyle(.inline)
-        } label: {
+        } label: { _ in
             Image(systemName: "arrow.up.arrow.down")
         }
-        .menuStyle(.button)
-        .buttonStyle(GhostIconButtonStyle())
-        .menuIndicator(.hidden)
-        .fixedSize()
         .help("Sort by \(store.sort.label.lowercased())")
     }
 }
