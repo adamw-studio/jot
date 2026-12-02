@@ -45,6 +45,8 @@ enum NSTokens {
     static let border = dynamic(rgb(0xE6E6E6), rgb(0x3A3A3A))
     /// A table's header row: the `tile` fill.
     static let tableHeader = dynamic(rgb(0x000000, 0.045), rgb(0xFFFFFF, 0.06))
+    /// A shortcut's key chip in note text: the `tile` fill, as in `ShortcutKeys`.
+    static let keyChip = dynamic(rgb(0x000000, 0.045), rgb(0xFFFFFF, 0.06))
     /// A table handle under the pointer or with its menu open: `rowHover`.
     static let handleActive = dynamic(rgb(0xEDEDED), rgb(0x333333))
 }
@@ -139,6 +141,45 @@ enum GroupPalette {
     ]
 
     static func color(_ index: Int) -> Color { colors[index % colors.count] }
+}
+
+/// Colours for key chips in notes: grey (the default chip) or one of the group colours.
+/// Saved by name in the note's Markdown (`<kbd class="blue">`).
+enum KeyColor: String, CaseIterable, Identifiable {
+    case grey, indigo, blue, green, orange, red, purple, pink
+
+    var id: Self { self }
+    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+
+    /// The group colour it borrows (nil for grey).
+    private var paletteIndex: Int? {
+        switch self {
+        case .grey: nil
+        case .indigo: 1
+        case .blue: 2
+        case .green: 3
+        case .orange: 4
+        case .red: 5
+        case .purple: 6
+        case .pink: 7
+        }
+    }
+
+    /// The swatch shown in menus.
+    var swatch: Color { paletteIndex.map(GroupPalette.color) ?? Tokens.textTertiary }
+
+    /// The chip's text: tertiary grey, or the colour itself.
+    var textColor: NSColor { paletteIndex.map { NSColor(GroupPalette.color($0)) } ?? NSTokens.textTertiary }
+
+    /// The chip's fill: the light tile, or a soft wash of the colour.
+    var fillColor: NSColor {
+        guard let index = paletteIndex else { return NSTokens.keyChip }
+        let base = NSColor(GroupPalette.color(index))
+        return NSColor(name: nil) { appearance in
+            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return base.withAlphaComponent(dark ? 0.22 : 0.12)
+        }
+    }
 }
 
 /// The type tokens from Figma (Foundation UI-2 › Typography), set in SF Pro rather than Inter.
@@ -292,6 +333,31 @@ struct FocusGuard: NSViewRepresentable {
                 }
             }
         }
+    }
+}
+
+// MARK: - Shortcut keys
+
+/// A keyboard shortcut shown as a small key chip (Figma "Quick Notes" 27-1636): 11pt keys in
+/// tertiary grey, 6pt corners, 6 × 2pt padding, 16pt line. Figma fills it with bg/secondary;
+/// the translucent `tile` shade matches that on the card and menus and still shows on grey
+/// surfaces (the capture panel) and highlighted menu rows.
+/// Used wherever Jot itself shows a shortcut (menus, hints); system tooltips can't be styled.
+struct ShortcutKeys: View {
+    let keys: String
+
+    init(_ keys: String) { self.keys = keys }
+
+    var body: some View {
+        Text(keys)
+            .font(.system(size: 11, weight: .regular))
+            .tracking(0.055)
+            .foregroundStyle(Tokens.textTertiary)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .frame(height: 20)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Tokens.tile))
     }
 }
 

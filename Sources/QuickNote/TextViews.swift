@@ -15,6 +15,7 @@ final class NoteLayoutManager: NSLayoutManager {
         }
         let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
         drawTables(forCharacterRange: characters, at: origin)
+        drawKeyChips(forCharacterRange: characters, at: origin)
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
         storage.enumerateAttribute(.qnBlock, in: characters) { value, range, _ in
             guard value as? String == BlockKind.quote.rawValue else { return }
@@ -23,6 +24,29 @@ final class NoteLayoutManager: NSLayoutManager {
             enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, _, _ in
                 NSRect(x: origin.x + rect.minX, y: origin.y + rect.minY, width: 2,
                        height: rect.height - Tokens.bodyLineSpacing).fill()
+            }
+        }
+    }
+
+    /// Shortcuts marked by `RichStyle` (`qnKeys`) sit on a key chip: 6pt either side of the
+    /// keys, 20pt tall (16pt line + 2pt padding) centred on the keys' capitals, 6pt corners.
+    private func drawKeyChips(forCharacterRange characters: NSRange, at origin: NSPoint) {
+        guard let storage = textStorage, let container = textContainers.first else { return }
+        let font = NSFont.systemFont(ofSize: 11, weight: .regular)   // RichStyle.keyChipFont
+        storage.enumerateAttribute(.qnKeys, in: characters) { value, range, _ in
+            guard let name = value as? String else { return }
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            (KeyColor(rawValue: name) ?? .grey).fillColor.setFill()
+            enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, _, lineGlyphs, _ in
+                let part = NSIntersectionRange(lineGlyphs, glyphs)
+                guard part.length > 0 else { return }
+                let bounds = self.boundingRect(forGlyphRange: part, in: container)
+                let baseline = fragment.minY + self.location(forGlyphAt: part.location).y
+                // The bounds include the extra space kerned in after the last key.
+                let width = max(bounds.width - (NSMaxRange(part) == NSMaxRange(glyphs) ? RichStyle.keyChipGap : 0), 1)
+                let middle = baseline - font.capHeight / 2
+                let chip = NSRect(x: origin.x + bounds.minX - 6, y: origin.y + middle - 10, width: width + 12, height: 20)
+                NSBezierPath(roundedRect: chip, xRadius: 6, yRadius: 6).fill()
             }
         }
     }
@@ -494,6 +518,7 @@ final class RichTextView: NoteTextView {
         case ([.command], "i"): formatter.toggle(.italic)
         case ([.command], "e"): formatter.toggle(.code)
         case ([.command, .shift], "x"): formatter.toggle(.strikethrough)
+        case ([.command, .shift], "k"): formatter.toggle(.key)
         case ([.command, .option], "0"): formatter.setBlock(.text)
         case ([.command, .option], "1"): formatter.setBlock(.heading1)
         case ([.command, .option], "2"): formatter.setBlock(.heading2)

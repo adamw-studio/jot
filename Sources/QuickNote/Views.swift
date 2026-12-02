@@ -177,10 +177,20 @@ struct EditorCard: View {
             } else if let id = store.selectedID, store.note(id) != nil {
                 EditorView(id: id).id(id)
             } else {
-                Text(store.notes.isEmpty ? "Press ⌘N to start a note" : "No note selected")
-                    .font(.bodyRegular)
-                    .foregroundStyle(Tokens.textTertiary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Group {
+                    if store.notes.isEmpty {
+                        HStack(spacing: 6) {
+                            Text("Press")
+                            ShortcutKeys("⌘N")
+                            Text("to start a note")
+                        }
+                    } else {
+                        Text("No note selected")
+                    }
+                }
+                .font(.bodyRegular)
+                .foregroundStyle(Tokens.textTertiary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -207,9 +217,16 @@ struct MultiSelectionView: View {
                 Button("Delete…") { store.pendingDeleteIDs = store.multiSelection }
                     .buttonStyle(CompactButtonStyle())
             }
-            Text("⇧-click or ⇧↑↓ selects a range · ⌘-click adds or removes a note")
-                .font(.listMeta)
-                .foregroundStyle(Tokens.textTertiary)
+            HStack(spacing: 6) {
+                ShortcutKeys("⇧ Click")
+                Text("or")
+                ShortcutKeys("⇧↑↓")
+                Text("selects a range ·")
+                ShortcutKeys("⌘ Click")
+                Text("adds or removes a note")
+            }
+            .font(.listMeta)
+            .foregroundStyle(Tokens.textTertiary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -1124,9 +1141,12 @@ struct QuickCaptureView: View {
                 .overlay(card.strokeBorder(Tokens.border, lineWidth: 1))
 
             HStack(spacing: Layout.iconSpacing) {
-                Text("⌘↩ to save")
-                    .font(.listMeta)
-                    .foregroundStyle(Tokens.textTertiary)
+                HStack(spacing: 6) {
+                    ShortcutKeys("⌘↩")
+                    Text("to save")
+                }
+                .font(.listMeta)
+                .foregroundStyle(Tokens.textTertiary)
                 Spacer()
                 Button("Save") { save() }
                     .buttonStyle(CompactButtonStyle(prominent: true))

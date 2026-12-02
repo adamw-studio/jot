@@ -70,6 +70,7 @@ enum EditorContextMenu {
             (.bold, "Bold", "bold", "⌘B"), (.italic, "Italic", "italic", "⌘I"),
             (.strikethrough, "Strikethrough", "strikethrough", "⇧⌘X"),
             (.code, "Code", "chevron.left.forwardslash.chevron.right", "⌘E"),
+            (.key, "Key", "keyboard", "⇧⌘K"),
         ]
         for (style, title, icon, shortcut) in styles {
             entries.append(item(title, icon, shortcut, checked: formatter.active.contains(style)) { formatter.toggle(style) })

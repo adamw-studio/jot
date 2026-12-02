@@ -60,6 +60,8 @@ struct DropdownItem {
     var shortcut: String?
     var checked = false
     var destructive = false
+    /// Colours the icon (a colour swatch, for example).
+    var tint: Color? = nil
     var action: () -> Void
 }
 
@@ -287,7 +289,7 @@ private struct DropdownRow: View {
             if let icon = item.icon {
                 Image(systemName: icon)
                     .font(.system(size: 12))
-                    .foregroundStyle(item.destructive ? Color(nsColor: .systemRed) : Tokens.textSecondary)
+                    .foregroundStyle(item.tint ?? (item.destructive ? Color(nsColor: .systemRed) : Tokens.textSecondary))
                     .frame(width: 16)
             }
             Text(item.title)
@@ -296,9 +298,7 @@ private struct DropdownRow: View {
                 .lineLimit(1)
             Spacer(minLength: 16)
             if let shortcut = item.shortcut {
-                Text(shortcut)
-                    .font(.listMeta)
-                    .foregroundStyle(Tokens.textTertiary)
+                ShortcutKeys(shortcut)
             }
             Image(systemName: "checkmark")
                 .font(.system(size: 11, weight: .semibold))

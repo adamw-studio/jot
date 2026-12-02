@@ -23,6 +23,16 @@ enum Entry {
                             deleteFirst: args.contains("--delete-first"), showTrash: args.contains("--trash"))
             return
         }
+        // `QuickNote --markdown-roundtrip < note.md` loads Markdown into the editor's text, styles
+        // it and saves it again, printing the result (it should match the input).
+        if args.contains("--markdown-roundtrip") {
+            _ = NSApplication.shared
+            let input = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+            let storage = NSTextStorage(attributedString: RichMarkdown.parse(input))
+            RichStyle.render(storage)
+            print(RichMarkdown.serialize(storage), terminator: "")
+            return
+        }
         // `QuickNote --table-check out.png [--dark]` tests tables offscreen (see TableSelfTest).
         if let i = args.firstIndex(of: "--table-check"), args.indices.contains(i + 1) {
             TableSelfTest.run(snapshot: args[i + 1], mode: args.contains("--dark") ? .dark : .light)

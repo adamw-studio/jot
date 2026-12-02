@@ -14,6 +14,8 @@ final class RichFormatter {
     private(set) var block: BlockKind = .text
     /// Inline formats applied to the whole selection (or to typing, with nothing selected).
     private(set) var active: Set<InlineStyle> = []
+    /// The colour of the key chip the selection starts in (nil when it isn't in one).
+    private(set) var keyColor: KeyColor?
 
     func refresh() {
         guard let textView, let storage = textView.textStorage else { return }
@@ -22,8 +24,12 @@ final class RichFormatter {
             : RichDocument.block(at: min(selection.location, storage.length - 1), in: storage)
         if selection.length == 0 {
             active = Set(InlineStyle.allCases.filter { textView.typingAttributes[$0.key] != nil })
+            keyColor = (textView.typingAttributes[.qnKey] as? String).flatMap(KeyColor.init)
         } else {
             active = Set(InlineStyle.allCases.filter { covers($0, selection, in: storage) })
+            keyColor = active.contains(.key)
+                ? (storage.attribute(.qnKey, at: selection.location, effectiveRange: nil) as? String).flatMap(KeyColor.init)
+                : nil
         }
     }
 
@@ -45,7 +51,7 @@ final class RichFormatter {
         let selection = textView.selectedRange()
         if selection.length == 0 {
             var typing = textView.typingAttributes
-            if typing[style.key] != nil { typing.removeValue(forKey: style.key) } else { typing[style.key] = true }
+            if typing[style.key] != nil { typing.removeValue(forKey: style.key) } else { typing[style.key] = style.onValue }
             textView.typingAttributes = typing
             refresh()
             return
@@ -53,12 +59,29 @@ final class RichFormatter {
         let on = !covers(style, selection, in: storage)
         guard textView.shouldChangeText(in: selection, replacementString: nil) else { return }
         if on {
-            storage.addAttribute(style.key, value: true, range: selection)
+            storage.addAttribute(style.key, value: style.onValue, range: selection)
         } else {
             storage.removeAttribute(style.key, range: selection)
         }
         textView.didChangeText()
         textView.undoManager?.setActionName(on ? "Format" : "Remove Format")
+        refresh()
+    }
+
+    /// Makes the selection a key chip in `color` (or recolours the chip it's in). With nothing
+    /// selected, what's typed next becomes one.
+    func setKeyColor(_ color: KeyColor) {
+        guard let textView, let storage = textView.textStorage else { return }
+        let selection = textView.selectedRange()
+        if selection.length == 0 {
+            textView.typingAttributes[.qnKey] = color.rawValue
+            refresh()
+            return
+        }
+        guard textView.shouldChangeText(in: selection, replacementString: nil) else { return }
+        storage.addAttribute(.qnKey, value: color.rawValue, range: selection)
+        textView.didChangeText()
+        textView.undoManager?.setActionName("Key Colour")
         refresh()
     }
 
@@ -96,7 +119,7 @@ struct FormatBar: View {
     static let wellInset: CGFloat = 2
     static let padding: CGFloat = 4
     static let gap: CGFloat = 4
-    private static let inlineWellWidth = 4 * Layout.iconButton + 3 * wellInset + 2 * wellInset
+    private static let inlineWellWidth = 5 * Layout.iconButton + 4 * wellInset + 2 * wellInset
     static let size = CGSize(
         width: padding * 2 + blockMenuWidth + gap + inlineWellWidth,
         height: padding * 2 + Layout.iconButton + wellInset * 2
@@ -114,6 +137,7 @@ struct FormatBar: View {
                 button("italic", "Italic (⌘I)", .italic)
                 button("strikethrough", "Strikethrough (⇧⌘X)", .strikethrough)
                 button("chevron.left.forwardslash.chevron.right", "Code (⌘E)", .code)
+                KeyMenu(formatter: formatter)
             }
         }
         .padding(Self.padding)
@@ -171,12 +195,21 @@ private struct BlockMenu: View {
 
     var body: some View {
         DropdownTrigger(id: "block", minWidth: 200, style: { _ in PressableButtonStyle(scale: 0.97) }) {
-            BlockKind.allCases.map { kind in
+            var entries: [DropdownEntry] = BlockKind.allCases.map { kind in
                 .item(DropdownItem(title: kind.label, icon: kind.symbol, shortcut: Self.shortcuts[kind],
                                    checked: formatter.block == kind) {
                     formatter.setBlock(kind)
                 })
             }
+            // The Key chip is a text style, not a paragraph type, but people look for it here
+            // too. Its colours are in the ⌨ button's menu.
+            entries.append(.divider)
+            entries.append(.header("Style"))
+            entries.append(.item(DropdownItem(title: "Key", icon: "keyboard", shortcut: "⇧⌘K",
+                                              checked: formatter.active.contains(.key)) {
+                formatter.toggle(.key)
+            }))
+            return entries
         } label: { open in
             HStack(spacing: 6) {
                 Image(systemName: formatter.block.symbol)
@@ -209,6 +242,40 @@ private struct BlockMenu: View {
         }
         .onHover { hovering = $0 }
         .help("Turn into…")
+    }
+}
+
+/// The Key style: turns the selection into a key chip, in grey or a colour. Raised while the
+/// selection is a chip (its icon then takes the chip's colour) or while the menu is open.
+private struct KeyMenu: View {
+    let formatter: RichFormatter
+
+    var body: some View {
+        let isOn = formatter.active.contains(.key)
+        let color = isOn ? formatter.keyColor : nil
+        DropdownTrigger(id: "keyStyle", minWidth: 190, style: { open in FormatToggleStyle(isOn: isOn || open) }) {
+            var entries: [DropdownEntry] = [
+                .item(DropdownItem(title: "Key", icon: "keyboard", shortcut: "⇧⌘K", checked: isOn) {
+                    formatter.toggle(.key)
+                }),
+                .divider,
+                .header("Colour"),
+            ]
+            for option in KeyColor.allCases {
+                entries.append(.item(DropdownItem(title: option.label, icon: "circle.fill",
+                                                  checked: color == option, tint: option.swatch) {
+                    formatter.setKeyColor(option)
+                }))
+            }
+            return entries
+        } label: { _ in
+            if let tint = color, tint != .grey {
+                Image(systemName: "keyboard").foregroundStyle(tint.swatch)
+            } else {
+                Image(systemName: "keyboard")   // the toggle style's own colours, hover included
+            }
+        }
+        .help("Key (⇧⌘K)")
     }
 }
 

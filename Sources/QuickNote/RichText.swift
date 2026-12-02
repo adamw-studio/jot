@@ -9,13 +9,19 @@ extension NSAttributedString.Key {
     static let qnItalic = NSAttributedString.Key("qnItalic")
     static let qnStrike = NSAttributedString.Key("qnStrike")
     static let qnCode = NSAttributedString.Key("qnCode")
+    /// A keyboard shortcut written in the text (⌘B, ⇧⌘X, ⌥⌘1…), drawn as a key chip. Display
+    /// only: set by `RichStyle.render` from the text itself, never saved.
+    static let qnKeys = NSAttributedString.Key("qnKeys")
+    /// A key chip the person made with the Key style; its value is the `KeyColor` name. Saved
+    /// as `<kbd>`.
+    static let qnKey = NSAttributedString.Key("qnKey")
     /// The paragraph's block type (`BlockKind.rawValue`), set on every character of the paragraph.
     static let qnBlock = NSAttributedString.Key("qnBlock")
 }
 
 /// Character-level formats.
 enum InlineStyle: CaseIterable {
-    case bold, italic, strikethrough, code
+    case bold, italic, strikethrough, code, key
 
     var key: NSAttributedString.Key {
         switch self {
@@ -23,18 +29,28 @@ enum InlineStyle: CaseIterable {
         case .italic: .qnItalic
         case .strikethrough: .qnStrike
         case .code: .qnCode
+        case .key: .qnKey
         }
     }
 
-    /// The Markdown used on disk.
+    /// The Markdown used on disk (a key chip is `<kbd>…</kbd>`, see `kbdOpen`).
     var marker: String {
         switch self {
         case .bold: "**"
         case .italic: "*"
         case .strikethrough: "~~"
         case .code: "`"
+        case .key: "<kbd>"
         }
     }
+
+    /// The attribute value when the style is switched on (a key chip's value is its colour).
+    var onValue: Any { self == .key ? KeyColor.grey.rawValue : true }
+}
+
+/// `<kbd>`, or `<kbd class="blue">` for a coloured chip.
+func kbdOpen(_ color: KeyColor) -> String {
+    color == .grey ? "<kbd>" : "<kbd class=\"\(color.rawValue)\">"
 }
 
 /// Paragraph-level formats ("Turn into…").
@@ -286,8 +302,18 @@ enum RichMarkdown {
         return restoreEscapes(result)
     }
 
+    private static let kbdPattern = regex(#"<kbd(?: class="([a-z]+)")?>(.+?)</kbd>"#)
+
     static func parseInline(_ text: String) -> NSAttributedString {
         let out = NSMutableAttributedString(string: text)
+        // Key chips first: their text can hold other formatting, read by the patterns below.
+        while let m = kbdPattern.firstMatch(in: out.string, range: NSRange(location: 0, length: out.length)) {
+            let color = m.range(at: 1).location == NSNotFound ? KeyColor.grey
+                : KeyColor(rawValue: (out.string as NSString).substring(with: m.range(at: 1))) ?? .grey
+            let inner = NSMutableAttributedString(attributedString: out.attributedSubstring(from: m.range(at: 2)))
+            inner.addAttribute(.qnKey, value: color.rawValue, range: NSRange(location: 0, length: inner.length))
+            out.replaceCharacters(in: m.range, with: inner)
+        }
         for (style, pattern) in inlinePatterns {
             while let m = pattern.firstMatch(in: out.string, range: NSRange(location: 0, length: out.length)),
                   m.range.length > 0 {
@@ -406,15 +432,17 @@ enum RichMarkdown {
     }
 
     static func serializeInline(_ text: NSAttributedString) -> String {
-        // Runs grouped by their set of formats (other attribute changes don't split them).
-        var groups: [(styles: [InlineStyle], text: String)] = []
+        // Runs grouped by their set of formats (other attribute changes don't split them). Key
+        // chips of different colours are different groups.
+        var groups: [(styles: [InlineStyle], color: KeyColor, text: String)] = []
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attrs, range, _ in
             let styles = InlineStyle.allCases.filter { attrs[$0.key] != nil }
+            let color = (attrs[.qnKey] as? String).flatMap(KeyColor.init) ?? .grey
             let piece = (text.string as NSString).substring(with: range)
-            if let last = groups.last, last.styles == styles {
+            if let last = groups.last, last.styles == styles, last.color == color {
                 groups[groups.count - 1].text += piece
             } else {
-                groups.append((styles, piece))
+                groups.append((styles, color, piece))
             }
         }
         var out = ""
@@ -430,7 +458,9 @@ enum RichMarkdown {
             let order: [InlineStyle] = [.strikethrough, .bold, .italic, .code]
             let open = order.filter(group.styles.contains)
             let inner = group.styles.contains(.code) ? core : escape(core)
-            out += lead + open.map(\.marker).joined() + inner + open.reversed().map(\.marker).joined() + trail
+            var piece = open.map(\.marker).joined() + inner + open.reversed().map(\.marker).joined()
+            if group.styles.contains(.key) { piece = kbdOpen(group.color) + piece + "</kbd>" }
+            out += lead + piece + trail
         }
         return out
     }
@@ -501,6 +531,53 @@ enum RichStyle {
                 storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: sub)
             }
             if code { storage.addAttribute(.backgroundColor, value: NSTokens.codeBackground, range: sub) }
+        }
+    }
+
+    /// One or more of ⌃⌥⇧⌘, then optionally a key: a capital letter or digit (not the start of
+    /// a word, so "⌘Click" stays text), an arrow or other key symbol, or a key name.
+    private static let shortcutPattern = try! NSRegularExpression(
+        pattern: #"[⌃⌥⇧⌘]+(?:Return|Space|Tab|Delete|Esc|[A-Z0-9](?![a-z])|[↩⌫⌦↑↓←→⇥⎋]+)?"#)
+    /// Room between a key chip and the text around it (the chip's 6pt sides sit inside it).
+    nonisolated static let keyChipGap: CGFloat = 5
+    static let keyChipFont = NSFont.systemFont(ofSize: 11, weight: .regular)
+
+    /// Shortcuts in the text get the key-chip look (Figma "Quick Notes" 27-1636): 11pt regular
+    /// in tertiary grey, drawn on a chip by `NoteLayoutManager`, with extra space either side.
+    /// Bold around a shortcut (as in **⌘N**) only changes the saved Markdown, not the chip.
+    private static func markShortcutKeys(in storage: NSTextStorage) {
+        let s = storage.string as NSString
+        let whole = NSRange(location: 0, length: s.length)
+        storage.removeAttribute(.qnKeys, range: whole)
+        // Chips the person made (any text, any colour), then shortcuts typed in plain text.
+        var chips: [(NSRange, KeyColor)] = []
+        storage.enumerateAttribute(.qnKey, in: whole) { value, range, _ in
+            guard let name = value as? String else { return }
+            chips.append((range, KeyColor(rawValue: name) ?? .grey))
+        }
+        for match in shortcutPattern.matches(in: storage.string, range: whole) {
+            let r = match.range
+            guard r.length > 0, storage.attribute(.qnCode, at: r.location, effectiveRange: nil) == nil,
+                  !chips.contains(where: { NSIntersectionRange($0.0, r).length > 0 }) else { continue }
+            chips.append((r, .grey))
+        }
+        for (r, color) in chips {
+            guard r.length > 0 else { continue }
+            let bold = storage.attribute(.qnBold, at: r.location, effectiveRange: nil) != nil
+            storage.removeAttribute(.backgroundColor, range: r)
+            storage.removeAttribute(.strikethroughStyle, range: r)
+            storage.addAttributes([.qnKeys: color.rawValue,
+                                   .font: bold ? NSFont.systemFont(ofSize: 11, weight: .semibold) : keyChipFont,
+                                   .foregroundColor: color.textColor, .kern: 0.055], range: r)
+            // Kerning after a character widens the space that follows it: before the chip (on
+            // the character in front) and after it (on its last character).
+            let last = NSMaxRange(r) - 1
+            storage.addAttribute(.kern, value: 0.055 + keyChipGap, range: NSRange(location: last, length: 1))
+            if r.location > 0, s.character(at: r.location - 1) != 10 {
+                let before = NSRange(location: r.location - 1, length: 1)
+                let kern = (storage.attribute(.kern, at: before.location, effectiveRange: nil) as? CGFloat) ?? 0
+                storage.addAttribute(.kern, value: kern + keyChipGap, range: before)
+            }
         }
     }
 
@@ -579,5 +656,11 @@ enum RichStyle {
                                      range: NSRange(location: paragraph.location + prefixLength, length: paragraph.length - prefixLength))
             }
         }
+        markShortcutKeys(in: storage)
+        // SF Pro has no glyph for some characters (⋯, ↩, emoji…). AppKit swaps in a font that
+        // has them before this pass runs, and setting the note fonts above undoes that, so those
+        // characters drew as nothing. Redo the substitution for them; everything else keeps
+        // the font set above.
+        storage.fixFontAttribute(in: NSRange(location: 0, length: s.length))
     }
 }

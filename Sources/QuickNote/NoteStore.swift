@@ -56,6 +56,7 @@ struct Note: Identifiable, Codable, Hashable {
             return cells.map { plain($0).replacingOccurrences(of: "\u{1}", with: "|") }.joined(separator: " · ")
         }
         var s = line.replacingOccurrences(of: #"^(#{1,3} |[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> ?)"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"</?kbd[^>]*>"#, with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: #"(\*\*|__|~~|`)"#, with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: #"(?<![\w\\])[*_](?=\S)|(?<=\S)[*_](?!\w)"#, with: "", options: .regularExpression)
         return s.replacingOccurrences(of: #"\\(.)"#, with: "$1", options: .regularExpression)
