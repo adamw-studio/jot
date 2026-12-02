@@ -696,95 +696,120 @@ struct EditorView: View {
 
     var body: some View {
         if let note = store.note(id) {
-            VStack(alignment: .leading, spacing: 0) {
-                // Header row (24pt): edited date on the left, note actions on the right.
-                HStack(spacing: Layout.iconSpacing) {
-                    Text("Edited " + note.modified.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-                        .font(.bodyRegular)
-                        .foregroundStyle(Tokens.textTertiary)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-
-                    Button {
-                        withAnimation(.snappy) { store.togglePin(id) }
-                    } label: {
-                        Image(systemName: note.pinned ? "pin.fill" : "pin")
-                    }
-                    .buttonStyle(GhostIconButtonStyle())
-                    .help(note.pinned ? "Unpin (⇧⌘P)" : "Pin (⇧⌘P)")
-
-                    Button {
-                        store.copyToPasteboard(id)
-                        copied = true
-                        Task {
-                            try? await Task.sleep(for: .seconds(1.4))
-                            copied = false
-                        }
-                    } label: {
-                        Image(systemName: copied ? "checkmark" : "square.on.square")
-                            .contentTransition(.symbolEffect(.replace))
-                    }
-                    .buttonStyle(GhostIconButtonStyle())
-                    .help("Copy note text (⇧⌘C)")
-
-                    Button {
-                        store.pendingDeleteIDs = [id]
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(GhostIconButtonStyle())
-                    .help("Delete note (⌥⌘⌫)")
-                }
-                .frame(height: Layout.iconButton)
-
-                // heading/large: 24 / 32. An untitled note shows "Untitled" in grey as editable
-                // text with the cursor after it; typing replaces it (see `titleBinding`).
-                TitleEditor(text: titleBinding, isDefault: note.title.isEmpty, focusRequest: titleFocusRequest) {
-                    bodyFocusRequest += 1
-                }
-                .frame(height: 32)
-                    .padding(.top, Layout.headerToTitle)
-
-                // body/large/regular: 13 / 22
+            ZStack(alignment: .top) {
+                // body/large/regular: 13 / 22. The body runs the card's full height with its text
+                // starting below the title, so it scrolls up under the header instead of being
+                // cut off at the title's edge.
                 RichTextEditor(text: binding(\.body), focusRequest: bodyFocusRequest,
-                               formatter: formatter, selectionRect: $selectionRect)
+                               formatter: formatter, selectionRect: $selectionRect,
+                               topInset: Self.bodyTopInset, bottomInset: Self.footerHeight)
                     .overlay(alignment: .topLeading) {
                         if note.body.isEmpty {
                             Text("Start writing...")
                                 .font(.bodyRegular)
                                 .foregroundStyle(Tokens.textTertiary)
+                                .padding(.top, Self.bodyTopInset)
                                 .allowsHitTesting(false)
                         }
                     }
-                    .overlay(alignment: .topLeading) {
-                        GeometryReader { proxy in
-                            ZStack(alignment: .topLeading) {
-                                if let rect = selectionRect {
-                                    let origin = Self.formatBarOffset(for: rect, in: proxy.size)
-                                    // Placed by alignment guides (not .offset) so the scale-in
-                                    // grows from the bar's own edge nearest the selection.
-                                    FormatBar(formatter: formatter)
-                                        .alignmentGuide(.leading) { _ in -origin.width }
-                                        .alignmentGuide(.top) { _ in -origin.height }
-                                        .transition(Self.formatBarTransition(above: origin.height < rect.minY))
-                                }
-                            }
-                            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                    .modifier(EditorColumn())
+
+                // Text passing under the header blurs and fades into the card colour.
+                EdgeBackdrop(edge: .top, solidFraction: (Self.headerHeight - 6) / Self.backdropHeight)
+                    .frame(height: Self.backdropHeight)
+                    .frame(maxWidth: .infinity)
+
+                // …and at the bottom, text fades out into the card's edge instead of being cut.
+                EdgeBackdrop(edge: .bottom, solidFraction: 0.25)
+                    .frame(height: Self.footerHeight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    // Header row (24pt): edited date on the left, note actions on the right.
+                    HStack(spacing: Layout.iconSpacing) {
+                        Text("Edited " + note.modified.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                            .font(.bodyRegular)
+                            .foregroundStyle(Tokens.textTertiary)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+
+                        Button {
+                            withAnimation(.snappy) { store.togglePin(id) }
+                        } label: {
+                            Image(systemName: note.pinned ? "pin.fill" : "pin")
                         }
-                        .animation(Motion.easeOut(0.16), value: selectionRect == nil)
+                        .buttonStyle(GhostIconButtonStyle())
+                        .help(note.pinned ? "Unpin (⇧⌘P)" : "Pin (⇧⌘P)")
+
+                        Button {
+                            store.copyToPasteboard(id)
+                            copied = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(1.4))
+                                copied = false
+                            }
+                        } label: {
+                            Image(systemName: copied ? "checkmark" : "square.on.square")
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                        .buttonStyle(GhostIconButtonStyle())
+                        .help("Copy note text (⇧⌘C)")
+
+                        Button {
+                            store.pendingDeleteIDs = [id]
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(GhostIconButtonStyle())
+                        .help("Delete note (⌥⌘⌫)")
                     }
-                    // 22pt body lines put the first glyph line 3pt below the line box top.
-                    .padding(.top, Layout.titleToBody + Tokens.bodyLineSpacing / 2)
+                    .frame(height: Layout.iconButton)
+
+                    // heading/large: 24 / 32. An untitled note shows "Untitled" in grey as editable
+                    // text with the cursor after it; typing replaces it (see `titleBinding`).
+                    TitleEditor(text: titleBinding, isDefault: note.title.isEmpty, focusRequest: titleFocusRequest) {
+                        bodyFocusRequest += 1
+                    }
+                    .frame(height: 32)
+                        .padding(.top, Layout.headerToTitle)
+                }
+                .padding(.top, Layout.cardPadding)
+                .modifier(EditorColumn())
+
+                // Above the header too: the bar may rise over the title.
+                GeometryReader { proxy in
+                    ZStack(alignment: .topLeading) {
+                        if let rect = selectionRect {
+                            let origin = Self.formatBarOffset(for: rect, in: proxy.size)
+                            // Placed by alignment guides (not .offset) so the scale-in
+                            // grows from the bar's own edge nearest the selection.
+                            FormatBar(formatter: formatter)
+                                .alignmentGuide(.leading) { _ in -origin.width }
+                                .alignmentGuide(.top) { _ in -origin.height }
+                                .transition(Self.formatBarTransition(above: origin.height < rect.minY))
+                        }
+                    }
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                }
+                .animation(Motion.easeOut(0.16), value: selectionRect == nil)
+                .modifier(EditorColumn())
             }
-            .frame(maxWidth: Layout.editorMaxWidth, maxHeight: .infinity, alignment: .topLeading)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(Layout.cardPadding)
             .onAppear(perform: focusTitleIfRequested)
             .onChange(of: store.focusTitleRequest) { focusTitleIfRequested() }
         }
     }
 
     static let defaultTitle = "Untitled"
+
+    /// Card top to the title's bottom: padding, header row, gap, 32pt title.
+    static let headerHeight = Layout.cardPadding + Layout.iconButton + Layout.headerToTitle + 32
+    /// Where the body's first line box starts (22pt lines put the first glyph line 3pt lower).
+    static let bodyTopInset = headerHeight + Layout.titleToBody + Tokens.bodyLineSpacing / 2
+    /// The frosted band ends where the first line's letters begin (a few points into its line
+    /// box), so text at rest isn't dimmed but the fade has room to be gradual.
+    static let backdropHeight = bodyTopInset + 4
+    /// The bottom band (and the room below the last line, so scrolled to the end it's clear).
+    static let footerHeight: CGFloat = 40
 
     /// The title as shown in the field. An empty title displays as "Untitled"; while it does,
     /// typing after it replaces it, deleting from it clears it, and replacing it outright (say,
@@ -810,9 +835,9 @@ struct EditorView: View {
     static func formatBarOffset(for rect: CGRect, in size: CGSize) -> CGSize {
         let bar = FormatBar.size
         let x = min(max(rect.midX - bar.width / 2, 0), max(size.width - bar.width, 0))
-        let roomAboveEditor: CGFloat = 56   // title (32) + gaps, within the card
+        // The editor's frame starts at the card's top edge, so "above" just has to stay in the card.
         let above = rect.minY - bar.height - 6
-        let y = above >= -roomAboveEditor ? above : rect.maxY + 6
+        let y = above >= 4 ? above : rect.maxY + 6
         return CGSize(width: x, height: y)
     }
 
@@ -862,6 +887,57 @@ struct EditorView: View {
             set: { value in store.edit(id) { $0[keyPath: key] = value } }
         )
     }
+}
+
+/// The editor's reading column: capped at `Layout.editorMaxWidth`, centred, on the card's side
+/// padding. Top and bottom are handled per layer, so the body can run under both edges.
+private struct EditorColumn: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: Layout.editorMaxWidth, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.horizontal, Layout.cardPadding)
+    }
+}
+
+/// A frosted band at the card's top or bottom edge: text scrolling under it is blurred and
+/// tinted with the card colour. Fully frosted at the edge for `solidFraction` of its height
+/// (at the top: down to just under the title's letters), then fading out towards the text.
+private struct EdgeBackdrop: View {
+    let edge: VerticalEdge
+    let solidFraction: CGFloat
+
+    var body: some View {
+        ZStack {
+            WithinWindowBlur()
+            Tokens.bg.opacity(0.88)
+        }
+        .mask(
+            LinearGradient(stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: solidFraction),
+                .init(color: .clear, location: 1),
+            ], startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top)
+        )
+        .allowsHitTesting(false)
+    }
+}
+
+/// Blurs the window content behind it (not the desktop). Lets every click and scroll through.
+private struct WithinWindowBlur: NSViewRepresentable {
+    final class BlurView: NSVisualEffectView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> BlurView {
+        let view = BlurView()
+        view.blendingMode = .withinWindow
+        view.material = .headerView
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: BlurView, context: Context) {}
 }
 
 // MARK: - Quick capture (menu bar popover and ⌃⌥N panel)

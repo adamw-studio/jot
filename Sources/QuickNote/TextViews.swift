@@ -214,6 +214,10 @@ struct RichTextEditor: NSViewRepresentable {
     var formatter: RichFormatter
     /// Where the current selection is, in this view's coordinates (nil when nothing is selected).
     @Binding var selectionRect: CGRect?
+    /// Room above the text for the header drawn over it; the text scrolls up into it.
+    var topInset: CGFloat = 0
+    /// Room below the last line, so a band drawn over the bottom edge doesn't cover it at the end.
+    var bottomInset: CGFloat = 0
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -240,6 +244,7 @@ struct RichTextEditor: NSViewRepresentable {
         scrollView.scrollerStyle = .overlay
         scrollView.borderType = .noBorder
         scrollView.documentView = textView
+        Self.applyInsets(top: topInset, bottom: bottomInset, to: scrollView)
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(
             context.coordinator, selector: #selector(Coordinator.scrolled),
@@ -251,6 +256,9 @@ struct RichTextEditor: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
+        if scrollView.contentInsets.top != topInset || scrollView.contentInsets.bottom != bottomInset {
+            Self.applyInsets(top: topInset, bottom: bottomInset, to: scrollView)
+        }
         guard let textView = context.coordinator.textView else { return }
         formatter.textView = textView
         textView.formatter = formatter
@@ -265,6 +273,16 @@ struct RichTextEditor: NSViewRepresentable {
                 textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
             }
         }
+    }
+
+    /// Starts the text `top` below the top (scrolled to the very top), leaves `bottom` below the
+    /// last line, and keeps the scroller out of both bands.
+    private static func applyInsets(top: CGFloat, bottom: CGFloat, to scrollView: NSScrollView) {
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+        scrollView.scrollerInsets = NSEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: -top))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     @MainActor
@@ -343,6 +361,13 @@ final class RichTextView: NoteTextView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        // Text scrolled up under the header is hidden: a click on the header's empty space
+        // shouldn't put the cursor there.
+        if let scrollView = enclosingScrollView,
+           point.y < scrollView.contentView.bounds.minY + scrollView.contentInsets.top {
+            window?.makeFirstResponder(nil)
+            return
+        }
         if RichEditing.toggleCheckbox(at: point, in: self) { return }
         super.mouseDown(with: event)
     }
