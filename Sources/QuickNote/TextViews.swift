@@ -125,7 +125,12 @@ class NoteTextView: NSTextView {
         if !onEmptyLastLine, layout.numberOfGlyphs > 0 {
             let glyph = layout.glyphIndexForCharacter(at: min(index, length - 1))
             let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            baseline = fragment.minY + layout.location(forGlyphAt: glyph).y + textContainerOrigin.y
+            // An empty line (a blank paragraph, an empty table cell) holds only its newline, whose
+            // reported location is the bottom of the line box, not the baseline: the cursor sank
+            // to the bottom there. Use the font's own baseline in the line instead.
+            let empty = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil).width == 0
+            let offset = empty ? layout.defaultBaselineOffset(for: font) : layout.location(forGlyphAt: glyph).y
+            baseline = fragment.minY + offset + textContainerOrigin.y
         }
         let top = max(baseline - font.capHeight - font.pointSize * 0.2, rect.minY)
         let bottom = min(baseline + font.pointSize * 0.22, rect.maxY)
