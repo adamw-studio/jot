@@ -436,6 +436,12 @@ final class NoteStore {
         if fm.fileExists(atPath: groupsURL.path) {
             groups = loadArray(from: groupsURL, what: "groups", decoder: decoder, issues: &issues, keptCopy: &keptCopy)
         }
+        let restored = restoreMissingGroups()
+        if restored > 0 {
+            issues.append(restored == 1
+                ? "A group was missing, so its notes are now in “Recovered Group”."
+                : "\(restored) groups were missing, so their notes are now in groups named “Recovered Group”.")
+        }
 
         if issues.isEmpty {
             if !firstLaunch { backUp() }
@@ -484,6 +490,20 @@ final class NoteStore {
         if let copy { issue += " The original file is kept as “\(copy.lastPathComponent)”." }
         issues.append(issue)
         return items
+    }
+
+    /// Recreates any group that notes still belong to but that didn't load (a damaged or missing
+    /// groups file), so those notes stay together. Keeps the group's ID; returns how many it made.
+    private func restoreMissingGroups() -> Int {
+        let known = Set(groups.map(\.id))
+        var missing: [UUID] = []
+        for note in notes {
+            if let id = note.groupID, !known.contains(id), !missing.contains(id) { missing.append(id) }
+        }
+        for id in missing {
+            groups.append(NoteGroup(id: id, name: "Recovered Group", color: groups.count % GroupPalette.colors.count))
+        }
+        return missing.count
     }
 
     /// Decodes a JSON array one element at a time, skipping the ones that don't decode.
