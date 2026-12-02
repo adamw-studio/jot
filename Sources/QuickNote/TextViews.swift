@@ -8,10 +8,14 @@ import SwiftUI
 /// hanging below it. Used by the note title and body.
 final class NoteLayoutManager: NSLayoutManager {
     /// Quote paragraphs get a thin bar down their left edge.
+    /// Tables are drawn first, so the selection highlight sits on top of their fills.
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
-        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
-        guard let storage = textStorage, storage.length > 0 else { return }
+        guard let storage = textStorage, storage.length > 0 else {
+            return super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        }
         let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        drawTables(forCharacterRange: characters, at: origin)
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
         storage.enumerateAttribute(.qnBlock, in: characters) { value, range, _ in
             guard value as? String == BlockKind.quote.rawValue else { return }
             NSTokens.textTertiary.setFill()
@@ -69,7 +73,8 @@ final class NoteLayoutManager: NSLayoutManager {
 
             // The newline's box can run to the container's edge: measure the words without it,
             // then add a short nub so a selected line end still shows.
-            let endsWithNewline = string.character(at: NSMaxRange(characters) - 1) == 10
+            let last = string.character(at: NSMaxRange(characters) - 1)
+            let endsWithNewline = last == 10 || last == 0x2028   // (U+2028: a line break in a table cell)
             var words = part
             if endsWithNewline { words.length -= 1 }
             var x: CGFloat, width: CGFloat
@@ -345,6 +350,7 @@ struct RichTextEditor: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
+            textView?.tableHandles?.refresh()
             guard let storage = textView?.textStorage else { return }
             let markdown = RichMarkdown.serialize(storage)
             lastText = markdown
@@ -353,6 +359,7 @@ struct RichTextEditor: NSViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
+            if let textView { TableEditing.fixTypingAttributes(in: textView) }
             reportSelection()
             parent.formatter.refresh()
         }
@@ -398,8 +405,13 @@ struct RichTextEditor: NSViewRepresentable {
             MainActor.assumeIsolated { RichStyle.render(textStorage) }
         }
 
+        func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+            TableEditing.allowChange(in: range, replacement: replacementString, textView: textView)
+        }
+
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            switch selector {
+            if let handled = TableEditing.command(selector, in: textView) { return handled }
+            return switch selector {
             case #selector(NSResponder.insertNewline(_:)): RichEditing.newline(in: textView)
             case #selector(NSResponder.deleteBackward(_:)): RichEditing.backspace(in: textView)
             default: false
@@ -411,6 +423,34 @@ struct RichTextEditor: NSViewRepresentable {
 /// The body's text view: click-to-tick checkboxes and the formatting shortcuts.
 final class RichTextView: NoteTextView {
     weak var formatter: RichFormatter?
+    /// Row, column and table handles shown over the table under the pointer.
+    private(set) var tableHandles: TableHandles?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, tableHandles == nil, isEditable { tableHandles = TableHandles(textView: self) }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area = trackingAreas.first(where: { $0.userInfo?["tables"] != nil }) { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: ["tables": true]))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        tableHandles?.update(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        // Leaving onto a handle (a subview) still counts as being over the table.
+        let point = convert(event.locationInWindow, from: nil)
+        if !(subviews.contains { $0 is TableHandleView && !$0.isHidden && $0.frame.insetBy(dx: -2, dy: -2).contains(point) }) {
+            tableHandles?.hide()
+        }
+    }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
@@ -441,6 +481,7 @@ final class RichTextView: NoteTextView {
         case ([.command, .shift], "7"), ([.command, .shift], "&"): formatter.setBlock(.numbered)
         case ([.command, .shift], "8"), ([.command, .shift], "*"): formatter.setBlock(.bullet)
         case ([.command, .shift], "9"), ([.command, .shift], "("): formatter.setBlock(.checklist)
+        case ([.command, .option], "t"), ([.command, .option], "†"): formatter.setBlock(.table)
         default: return super.performKeyEquivalent(with: event)
         }
         return true
@@ -465,7 +506,7 @@ enum RichEditing {
         let content = text.substring(from: prefixLength).trimmingCharacters(in: .whitespaces)
 
         switch block {
-        case .text:
+        case .text, .table:
             return false
         case .heading1, .heading2, .heading3:
             insert("\n", then: nil, block: .text, in: textView, at: selection)

@@ -23,6 +23,11 @@ enum Entry {
                             deleteFirst: args.contains("--delete-first"), showTrash: args.contains("--trash"))
             return
         }
+        // `QuickNote --table-check out.png [--dark]` tests tables offscreen (see TableSelfTest).
+        if let i = args.firstIndex(of: "--table-check"), args.indices.contains(i + 1) {
+            TableSelfTest.run(snapshot: args[i + 1], mode: args.contains("--dark") ? .dark : .light)
+            return
+        }
         QuickNoteApp.main()
     }
 }

@@ -39,7 +39,7 @@ enum InlineStyle: CaseIterable {
 
 /// Paragraph-level formats ("Turn into…").
 enum BlockKind: String, CaseIterable, Identifiable {
-    case text, heading1, heading2, heading3, bullet, numbered, checklist, quote
+    case text, heading1, heading2, heading3, bullet, numbered, checklist, quote, table
 
     var id: Self { self }
 
@@ -53,6 +53,7 @@ enum BlockKind: String, CaseIterable, Identifiable {
         case .numbered: "Numbered List"
         case .checklist: "Checklist"
         case .quote: "Quote"
+        case .table: "Table"
         }
     }
 
@@ -66,6 +67,7 @@ enum BlockKind: String, CaseIterable, Identifiable {
         case .numbered: "list.number"
         case .checklist: "checklist"
         case .quote: "text.quote"
+        case .table: "tablecells"
         }
     }
 
@@ -221,8 +223,16 @@ enum RichMarkdown {
     static func parse(_ markdown: String) -> NSAttributedString {
         let result = NSMutableAttributedString()
         let lines = markdown.components(separatedBy: "\n")
-        for (i, raw) in lines.enumerated() {
-            var line = protectEscapes(raw)
+        var i = 0
+        while i < lines.count {
+            // A pipe table takes several lines; its cells always end in a newline.
+            if let (table, used) = parseTable(lines, at: i) {
+                result.append(table)
+                i += used
+                continue
+            }
+            defer { i += 1 }
+            var line = protectEscapes(lines[i])
             var block = BlockKind.text
             var prefix = NSAttributedString(string: "")
             func match(_ r: NSRegularExpression) -> NSTextCheckingResult? {
@@ -261,7 +271,7 @@ enum RichMarkdown {
         return restoreEscapes(result)
     }
 
-    private static func parseInline(_ text: String) -> NSAttributedString {
+    static func parseInline(_ text: String) -> NSAttributedString {
         let out = NSMutableAttributedString(string: text)
         for (style, pattern) in inlinePatterns {
             while let m = pattern.firstMatch(in: out.string, range: NSRange(location: 0, length: out.length)),
@@ -276,7 +286,7 @@ enum RichMarkdown {
         return out
     }
 
-    private static func protectEscapes(_ line: String) -> String {
+    static func protectEscapes(_ line: String) -> String {
         var out = ""
         var escaping = false
         for c in line {
@@ -309,7 +319,18 @@ enum RichMarkdown {
     static func serialize(_ text: NSAttributedString) -> String {
         let s = text.string as NSString
         var lines: [String] = []
+        /// Which output lines belong to tables (`nil` for other lines).
+        var tableLine: [Bool] = []
+        var skipUntil = 0
         for paragraph in RichDocument.paragraphs(in: s, touching: NSRange(location: 0, length: s.length)) {
+            if paragraph.location < skipUntil { continue }
+            if let span = TableText.span(at: paragraph.location, in: text) {
+                let rows = serializeTable(span, in: text)
+                lines += rows
+                tableLine += rows.map { _ in true }
+                skipUntil = NSMaxRange(span.range)
+                continue
+            }
             let block = paragraph.length > 0 || paragraph.location < s.length
                 ? RichDocument.block(at: paragraph.location, in: text) : .text
             let paragraphText = s.substring(with: paragraph) as NSString
@@ -324,15 +345,34 @@ enum RichMarkdown {
             case .numbered: line = "\(RichDocument.number(in: paragraphText)). "
             case .checklist: line = RichDocument.isChecked(at: paragraph.location, in: text) == true ? "- [x] " : "- [ ] "
             case .quote: line = "> "
-            case .text: line = ""
+            case .text, .table: line = ""
             }
             var body = serializeInline(text.attributedSubstring(from: content))
             if block == .text, needsLineEscape(body) { body = "\\" + body }
             line += body
             lines.append(line)
+            tableLine.append(false)
         }
-        if s.length > 0, s.character(at: s.length - 1) == 10 { lines.append("") }   // a trailing empty line
+        if s.length > 0, s.character(at: s.length - 1) == 10 { lines.append(""); tableLine.append(false) }   // a trailing empty line
+        // Text that would read as part of a table (a line with pipes above a "---|---" line, or
+        // right after a table) gets its pipes escaped.
+        for k in lines.indices where !tableLine[k] && lines[k].contains("|") {
+            let afterTable = k > 0 && tableLine[k - 1]
+            let aboveDelimiter = k + 1 < lines.count && !tableLine[k + 1] && isDelimiterRow(lines[k + 1])
+            if afterTable || aboveDelimiter { lines[k] = escapePipes(lines[k]) }
+        }
         return lines.joined(separator: "\n")
+    }
+
+    /// Escapes every pipe not already escaped.
+    private static func escapePipes(_ line: String) -> String {
+        var out = "", escaped = false
+        for c in line {
+            if c == "|", !escaped { out.append("\\") }
+            escaped = c == "\\" && !escaped
+            out.append(c)
+        }
+        return out
     }
 
     /// A text paragraph that would read as a heading, list or quote gets a leading backslash.
@@ -350,7 +390,7 @@ enum RichMarkdown {
         return out
     }
 
-    private static func serializeInline(_ text: NSAttributedString) -> String {
+    static func serializeInline(_ text: NSAttributedString) -> String {
         // Runs grouped by their set of formats (other attribute changes don't split them).
         var groups: [(styles: [InlineStyle], text: String)] = []
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attrs, range, _ in
@@ -411,6 +451,24 @@ enum RichStyle {
          .paragraphStyle: paragraphStyle(for: block, indent: 0)]
     }
 
+    /// A table cell: body text (the header row in secondary grey) in the cell's layout block.
+    private static func renderCell(_ range: NSRange, table: JotTable, row: Int, column: Int, in storage: NSTextStorage) {
+        storage.removeAttribute(.strikethroughStyle, range: range)
+        storage.removeAttribute(.backgroundColor, range: range)
+        storage.addAttributes([.qnBlock: BlockKind.table.rawValue, .qnTableCell: table,
+                               .paragraphStyle: cellParagraphStyle(table, row: row, column: column),
+                               .foregroundColor: row == 0 ? NSTokens.textSecondary : NSTokens.text], range: range)
+        storage.enumerateAttributes(in: range) { attrs, sub, _ in
+            let code = attrs[.qnCode] != nil
+            storage.addAttribute(.font, value: font(block: .text, bold: attrs[.qnBold] != nil,
+                                                    italic: attrs[.qnItalic] != nil, code: code), range: sub)
+            if attrs[.qnStrike] != nil {
+                storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: sub)
+            }
+            if code { storage.addAttribute(.backgroundColor, value: NSTokens.codeBackground, range: sub) }
+        }
+    }
+
     static func paragraphStyle(for block: BlockKind, indent: CGFloat) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = Tokens.bodyLineSpacing // 13pt type on 22pt lines
@@ -431,11 +489,26 @@ enum RichStyle {
     static func render(_ storage: NSTextStorage) {
         let s = storage.string as NSString
         guard s.length > 0 else { return }
+        var currentTable: JotTable?
+        var cellIndex = 0
         for paragraph in RichDocument.paragraphs(in: s, touching: NSRange(location: 0, length: s.length)) {
             var full = paragraph
             if NSMaxRange(full) < s.length { full.length += 1 }   // include the newline
             guard full.length > 0 else { continue }
-            let block = RichDocument.block(at: full.location, in: storage)
+
+            // A table cell is decided by its newline (or, for a last line without one, its first
+            // character), so text typed at a cell's edge joins that cell and nothing else.
+            let hasNewline = s.character(at: NSMaxRange(full) - 1) == 10
+            if let table = TableText.table(at: hasNewline ? NSMaxRange(full) - 1 : full.location, in: storage) {
+                cellIndex = table === currentTable ? cellIndex + 1 : 0
+                currentTable = table
+                renderCell(full, table: table, row: cellIndex / table.columns, column: cellIndex % table.columns, in: storage)
+                continue
+            }
+            currentTable = nil
+            storage.removeAttribute(.qnTableCell, range: full)
+            var block = RichDocument.block(at: full.location, in: storage)
+            if block == .table { block = .text }   // a cell's text pasted outside its table
             storage.addAttribute(.qnBlock, value: block.rawValue, range: full)
 
             let text = s.substring(with: paragraph) as NSString
