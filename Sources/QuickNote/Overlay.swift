@@ -143,6 +143,11 @@ struct OverlayHost: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
+                // Always there and full-size, so a dropdown's alignment guides place it in the
+                // window (also while it fades out, after the click-catcher below is gone).
+                Color.clear
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .allowsHitTesting(false)
                 if center.dropdown != nil {
                     Color.clear
                         .contentShape(Rectangle())

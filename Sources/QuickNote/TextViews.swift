@@ -23,31 +23,68 @@ final class NoteLayoutManager: NSLayoutManager {
         }
     }
 
+    /// Draws the highlight one line at a time, each a rounded rectangle that hugs that line's
+    /// words. AppKit's rectangles can't be used as they are: for a selection over several lines
+    /// it merges the middle lines into one tall rectangle (and runs line ends out to the
+    /// container's edge), so fitting each of those to "its" line put bands on random lines.
     override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
                                           forCharacterRange charRange: NSRange, color: NSColor) {
+        guard let container = textContainers.first, charRange.length > 0 else { return }
+        // Only lines AppKit asked for (it may draw part of a selection at a time).
+        var asked = NSRect.null
+        for i in 0..<rectCount { asked = asked.union(rectArray[i]) }
+        let origin = firstTextView?.textContainerOrigin ?? .zero
         color.setFill()
-        for i in 0..<rectCount {
-            let rect = textRect(for: rectArray[i]).insetBy(dx: -1, dy: 0)
-            NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
+        for rect in lineRects(forCharacterRange: charRange, in: container)
+        where rect.offsetBy(dx: origin.x, dy: origin.y).intersects(asked) {
+            let r = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -1, dy: 0)
+            NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3).fill()
         }
     }
 
-    /// Fits a line's highlight to its text: from the font's ascender to its descender around the
-    /// line's baseline. Space AppKit adds to the line box (above headings, between lines) is left
-    /// out, so the highlight always sits evenly on the words.
-    func textRect(for rect: NSRect) -> NSRect {
-        guard let storage = textStorage, storage.length > 0, let container = textContainers.first else { return rect }
-        let origin = firstTextView?.textContainerOrigin ?? .zero
-        let probe = NSPoint(x: rect.minX - origin.x + 0.5, y: rect.midY - origin.y)
-        let glyph = glyphIndex(for: probe, in: container)
-        guard glyph < numberOfGlyphs else { return rect }
-        let character = min(characterIndexForGlyph(at: glyph), storage.length - 1)
-        guard let font = storage.attribute(.font, at: character, effectiveRange: nil) as? NSFont else { return rect }
-        let fragment = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        let baseline = fragment.minY + location(forGlyphAt: glyph).y + origin.y
-        let top = baseline - font.ascender - 1
-        let bottom = baseline - font.descender + 1
-        return NSRect(x: rect.minX, y: top, width: rect.width, height: bottom - top)
+    /// For each line `charRange` touches, the rectangle around its part of the range, in
+    /// container coordinates: as wide as those characters, and from the tallest font's ascender
+    /// to its descender around the line's baseline. Space AppKit adds to the line box (above
+    /// headings, between lines) is left out, so the highlight sits evenly on the words. A line
+    /// whose only selected character is its newline gets a narrow sliver, as in other editors.
+    func lineRects(forCharacterRange charRange: NSRange, in container: NSTextContainer) -> [NSRect] {
+        guard let storage = textStorage, storage.length > 0 else { return [] }
+        let range = NSIntersectionRange(charRange, NSRange(location: 0, length: storage.length))
+        guard range.length > 0 else { return [] }
+        let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let string = storage.string as NSString
+        var rects: [NSRect] = []
+        enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, _, lineGlyphs, _ in
+            let part = NSIntersectionRange(lineGlyphs, glyphs)
+            guard part.length > 0 else { return }
+            let characters = self.characterRange(forGlyphRange: part, actualGlyphRange: nil)
+            var ascender: CGFloat = 0, descender: CGFloat = 0
+            storage.enumerateAttribute(.font, in: characters) { value, _, _ in
+                guard let font = value as? NSFont else { return }
+                ascender = max(ascender, font.ascender)
+                descender = min(descender, font.descender)
+            }
+            if ascender == 0 { ascender = 12; descender = -4 }
+            let baseline = fragment.minY + self.location(forGlyphAt: part.location).y
+
+            // The newline's box can run to the container's edge: measure the words without it,
+            // then add a short nub so a selected line end still shows.
+            let endsWithNewline = string.character(at: NSMaxRange(characters) - 1) == 10
+            var words = part
+            if endsWithNewline { words.length -= 1 }
+            var x: CGFloat, width: CGFloat
+            if words.length > 0 {
+                let bounds = self.boundingRect(forGlyphRange: words, in: container)
+                x = bounds.minX
+                width = bounds.width + (endsWithNewline ? 4 : 0)
+            } else {
+                x = self.location(forGlyphAt: part.location).x + fragment.minX
+                width = 4
+            }
+            rects.append(NSRect(x: x, y: baseline - ascender - 1,
+                                width: max(width, 1), height: ascender - descender + 2))
+        }
+        return rects
     }
 }
 
@@ -327,13 +364,26 @@ struct RichTextEditor: NSViewRepresentable {
                   textView.window?.firstResponder === textView
             else { return setSelectionRect(nil) }
             let range = textView.selectedRange()
-            guard range.length > 0 else { return setSelectionRect(nil) }
-            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            var rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
-            rect.origin.x += textView.textContainerOrigin.x
-            rect.origin.y += textView.textContainerOrigin.y
-            let inClip = textView.convert(rect, to: clip)
-            setSelectionRect(inClip.offsetBy(dx: -clip.bounds.origin.x, dy: -clip.bounds.origin.y))
+            guard range.length > 0, let noteLayout = layout as? NoteLayoutManager else { return setSelectionRect(nil) }
+            // The highlighted lines as drawn (not AppKit's line boxes, which run to the edge).
+            let origin = textView.textContainerOrigin
+            let rect = noteLayout.lineRects(forCharacterRange: range, in: container)
+                .reduce(NSRect.null) { $0.union($1) }
+                .offsetBy(dx: origin.x, dy: origin.y)
+            guard !rect.isNull else { return setSelectionRect(nil) }
+            // In the scroll view's own frame, top-left origin (what SwiftUI lays the bar out in).
+            guard let scrollView = clip.enclosingScrollView else { return setSelectionRect(nil) }
+            var visible = textView.convert(rect, to: scrollView)
+            if !scrollView.isFlipped { visible.origin.y = scrollView.bounds.height - visible.maxY }
+            // Only the part between the header and footer bands counts: text scrolled under them
+            // is hidden, so the format bar follows what's on screen and leaves when none of the
+            // selection is.
+            let insets = scrollView.contentInsets
+            let textArea = NSRect(x: -CGFloat.greatestFiniteMagnitude / 2, y: insets.top,
+                                  width: .greatestFiniteMagnitude,
+                                  height: max(scrollView.bounds.height - insets.top - insets.bottom, 0))
+            let shown = visible.intersection(textArea)
+            setSelectionRect(shown.isNull || shown.height < 1 ? nil : shown)
         }
 
         private func setSelectionRect(_ rect: CGRect?) {

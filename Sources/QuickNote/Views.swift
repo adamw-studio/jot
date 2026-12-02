@@ -722,6 +722,11 @@ struct EditorView: View {
                 // Above the header too: the bar may rise over the title.
                 GeometryReader { proxy in
                     ZStack(alignment: .topLeading) {
+                        // Full-size, so the bar's alignment guides place it within the editor.
+                        // Alone in the stack, the bar would always sit in the top-left corner.
+                        Color.clear
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .allowsHitTesting(false)
                         if let rect = selectionRect {
                             let origin = Self.formatBarOffset(for: rect, in: proxy.size)
                             // Placed by alignment guides (not .offset) so the scale-in
