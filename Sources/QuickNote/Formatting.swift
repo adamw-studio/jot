@@ -164,10 +164,15 @@ private struct BlockMenu: View {
     let formatter: RichFormatter
     @State private var hovering = false
 
+    private static let shortcuts: [BlockKind: String] = [
+        .text: "⌥⌘0", .heading1: "⌥⌘1", .heading2: "⌥⌘2", .heading3: "⌥⌘3",
+        .numbered: "⇧⌘7", .bullet: "⇧⌘8", .checklist: "⇧⌘9", .table: "⌥⌘T",
+    ]
+
     var body: some View {
         DropdownTrigger(id: "block", minWidth: 200, style: { _ in PressableButtonStyle(scale: 0.97) }) {
             BlockKind.allCases.map { kind in
-                .item(DropdownItem(title: kind.label, icon: kind.symbol, shortcut: kind.shortcut,
+                .item(DropdownItem(title: kind.label, icon: kind.symbol, shortcut: Self.shortcuts[kind],
                                    checked: formatter.block == kind) {
                     formatter.setBlock(kind)
                 })
