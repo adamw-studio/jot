@@ -43,8 +43,18 @@ struct Note: Identifiable, Codable, Hashable {
         return Array(lines.prefix(n))
     }
 
-    /// A Markdown line without its formatting symbols.
+    /// A Markdown line without its formatting symbols. A table row reads as its cells' text
+    /// (the `|---|` line under the header, and rows of empty cells, read as nothing).
     static func plain(_ line: String) -> String {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("|") {
+            let cells = trimmed
+                .replacingOccurrences(of: #"\|"#, with: "\u{1}")   // escaped pipes stay text
+                .split(separator: "|", omittingEmptySubsequences: false)
+                .map { $0.replacingOccurrences(of: "<br>", with: " ").trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty && $0.range(of: #"^:?-+:?$"#, options: .regularExpression) == nil }
+            return cells.map { plain($0).replacingOccurrences(of: "\u{1}", with: "|") }.joined(separator: " · ")
+        }
         var s = line.replacingOccurrences(of: #"^(#{1,3} |[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> ?)"#, with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: #"(\*\*|__|~~|`)"#, with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: #"(?<![\w\\])[*_](?=\S)|(?<=\S)[*_](?!\w)"#, with: "", options: .regularExpression)
