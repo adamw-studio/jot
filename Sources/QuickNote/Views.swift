@@ -20,9 +20,11 @@ enum Layout {
     static let rowPadding: CGFloat = 8
     static let rowRadius: CGFloat = 8
     static let rowSpacing: CGFloat = 5
-    /// Editor card: 10pt corners, 16pt inner padding (15pt + its 1pt border).
+    /// Editor card: 10pt corners; content 16pt from the top (15pt + its 1pt border) and 24pt
+    /// from each side (Figma "Quick Notes" 23-1482: 23pt + the border).
     static let cardRadius: CGFloat = 10
     static let cardPadding: CGFloat = 16
+    static let cardSidePadding: CGFloat = 24
     /// Editor: header row → 16 → title → 8 → body.
     static let headerToTitle: CGFloat = 16
     static let titleToBody: CGFloat = 8
@@ -1023,7 +1025,7 @@ private struct EditorColumn: ViewModifier {
         content
             .frame(maxWidth: Layout.editorMaxWidth, maxHeight: .infinity, alignment: .topLeading)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(.horizontal, Layout.cardPadding)
+            .padding(.horizontal, Layout.cardSidePadding)
     }
 }
 
