@@ -216,6 +216,7 @@ struct OverlayHost: View {
         store.pendingGroupNoteIDs = nil
         store.pendingRenameGroupID = nil
         store.pendingDeleteIDs = nil
+        store.storageProblem = nil
     }
 
     private func confirmModal(_ text: String) {
@@ -226,7 +227,7 @@ struct OverlayHost: View {
             store.renameGroup(id, to: text)
         case .delete(let ids, _):
             withAnimation(.snappy) { store.delete(ids, undoManager: undoManager) }
-        case nil:
+        case .storage, nil:
             break
         }
         cancelModal()
@@ -319,16 +320,20 @@ enum ModalKind: Equatable {
     case newGroup([UUID])
     case rename(UUID, String)
     case delete([UUID], String)
+    case storage(StorageProblem)
 
     var id: String {
         switch self {
         case .newGroup: "newGroup"
         case .rename(let id, _): "rename-\(id)"
         case .delete: "delete"
+        case .storage: "storage"
         }
     }
 
     @MainActor static func current(in store: NoteStore) -> ModalKind? {
+        // A problem with the notes files comes before anything else.
+        if let problem = store.storageProblem { return .storage(problem) }
         if let ids = store.pendingDeleteIDs {
             let title = ids.count == 1
                 ? "Delete “\(store.note(ids[0])?.displayTitle ?? "")”?"
@@ -356,6 +361,7 @@ private struct ModalView: View {
         case .newGroup: "New Group"
         case .rename: "Rename Group"
         case .delete(_, let title): title
+        case .storage(let problem): problem.title
         }
     }
 
@@ -364,11 +370,19 @@ private struct ModalView: View {
         case .newGroup(let ids): ids.count == 1 ? "Name a group for this note." : "Name a group for these \(ids.count) notes."
         case .rename: "Choose a new name for this group."
         case .delete: "You can undo this with ⌘Z."
+        case .storage(let problem): problem.message
         }
     }
 
-    private var hasField: Bool { if case .delete = kind { false } else { true } }
-    private var isDelete: Bool { !hasField }
+    private var hasField: Bool {
+        switch kind {
+        case .newGroup, .rename: true
+        case .delete, .storage: false
+        }
+    }
+    private var isDelete: Bool { if case .delete = kind { true } else { false } }
+    /// A storage problem only needs acknowledging: no Cancel, and "Show in Finder" when there's a file.
+    private var storageProblem: StorageProblem? { if case .storage(let p) = kind { p } else { nil } }
 
     private var canConfirm: Bool {
         if case .rename = kind { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -386,6 +400,7 @@ private struct ModalView: View {
                 .font(.bodyRegular)
                 .foregroundStyle(Tokens.textSecondary)
                 .padding(.top, 4)
+                .fixedSize(horizontal: false, vertical: true)
 
             if hasField {
                 ModalTextField(text: $text, placeholder: "Group name", focused: $fieldFocused) {
@@ -396,9 +411,16 @@ private struct ModalView: View {
 
             HStack(spacing: Layout.iconSpacing) {
                 Spacer()
-                Button("Cancel", action: cancel)
-                    .buttonStyle(CompactButtonStyle())
-                    .keyboardShortcut(.cancelAction)
+                if let problem = storageProblem {
+                    if let file = problem.file {
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                            .buttonStyle(CompactButtonStyle())
+                    }
+                } else {
+                    Button("Cancel", action: cancel)
+                        .buttonStyle(CompactButtonStyle())
+                        .keyboardShortcut(.cancelAction)
+                }
                 Button(confirmLabel) { confirm(text) }
                     .buttonStyle(CompactButtonStyle(prominent: !isDelete, destructive: isDelete))
                     .keyboardShortcut(.defaultAction)
@@ -424,6 +446,7 @@ private struct ModalView: View {
         case .newGroup: "Create"
         case .rename: "Rename"
         case .delete(let ids, _): ids.count > 1 ? "Delete Notes" : "Delete"
+        case .storage: "OK"
         }
     }
 }

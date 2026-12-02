@@ -115,6 +115,8 @@ final class NoteStore {
     var query = ""
     /// Notes waiting for delete confirmation (drives the confirmation dialog).
     var pendingDeleteIDs: [UUID]?
+    /// A problem reading or writing the notes files, waiting to be shown to the user.
+    var storageProblem: StorageProblem?
     /// Bumped by ⌘F so the sidebar can focus its search field.
     var searchRequest = 0
     var sort: SortOrder = .modified {
@@ -125,6 +127,11 @@ final class NoteStore {
     @ObservationIgnored private let fileURL: URL
     @ObservationIgnored private let groupsURL: URL
     @ObservationIgnored private var selectionAnchor: UUID?
+    /// Set when a notes file exists but couldn't be read or set aside: saving would write over
+    /// it, so nothing is saved until the next launch.
+    @ObservationIgnored private var savingBlocked = false
+    /// The last save failed; the user has been told, and isn't told again until a save works.
+    @ObservationIgnored private var saveFailing = false
 
     init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -411,17 +418,123 @@ final class NoteStore {
 
     // MARK: Persistence
 
+    /// Reads notes and groups. A file that won't read or decode is never written over: Jot keeps
+    /// a copy of it beside the original, recovers what notes it can, and tells the user.
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL) else {
-            notes = Note.samples
-            save()
-            return
-        }
+        let fm = FileManager.default
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        notes = (try? decoder.decode([Note].self, from: data)) ?? []
-        if let groupData = try? Data(contentsOf: groupsURL) {
-            groups = (try? decoder.decode([NoteGroup].self, from: groupData)) ?? []
+        var issues: [String] = []
+        var keptCopy: URL?
+
+        let firstLaunch = !fm.fileExists(atPath: fileURL.path)
+        if firstLaunch {
+            notes = Note.samples
+        } else {
+            notes = loadArray(from: fileURL, what: "notes", decoder: decoder, issues: &issues, keptCopy: &keptCopy)
+        }
+        if fm.fileExists(atPath: groupsURL.path) {
+            groups = loadArray(from: groupsURL, what: "groups", decoder: decoder, issues: &issues, keptCopy: &keptCopy)
+        }
+
+        if issues.isEmpty {
+            if !firstLaunch { backUp() }
+        } else {
+            if savingBlocked {
+                issues.append("To avoid writing over it, Jot won't save changes until you quit and reopen it.")
+            }
+            storageProblem = StorageProblem(
+                title: "Some notes couldn't be opened",
+                message: issues.joined(separator: " "),
+                file: keptCopy ?? (savingBlocked ? fileURL : nil)
+            )
+        }
+        // Write the welcome note, or the notes recovered from a damaged file.
+        if firstLaunch || !issues.isEmpty { save() }
+    }
+
+    private func loadArray<T: Decodable>(from url: URL, what: String, decoder: JSONDecoder,
+                                         issues: inout [String], keptCopy: inout URL?) -> [T] {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            NSLog("Jot: couldn't read \(url.path): \(error)")
+            savingBlocked = true
+            issues.append("Jot couldn't read its \(what) file (\(error.localizedDescription)).")
+            return []
+        }
+        do {
+            return try decoder.decode([T].self, from: data)
+        } catch {
+            NSLog("Jot: couldn't decode \(url.path): \(error)")
+        }
+
+        // Keep the damaged file before anything can be saved over it.
+        let copy = keepCopy(of: url)
+        if let copy { keptCopy = copy } else { savingBlocked = true }
+        let recovered = Self.decodeEach(T.self, from: data, decoder: decoder)
+        let items = recovered?.items ?? []
+
+        var issue = if let total = recovered?.total, total > 0, !items.isEmpty {
+            "Jot recovered \(items.count) of \(total) \(what)."
+        } else {
+            "Jot couldn't read any \(what) from its \(what) file."
+        }
+        if let copy { issue += " The original file is kept as “\(copy.lastPathComponent)”." }
+        issues.append(issue)
+        return items
+    }
+
+    /// Decodes a JSON array one element at a time, skipping the ones that don't decode.
+    /// Nil when the data isn't a JSON array at all.
+    private static func decodeEach<T: Decodable>(_ type: T.Type, from data: Data,
+                                                 decoder: JSONDecoder) -> (items: [T], total: Int)? {
+        guard let array = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return nil }
+        let items: [T] = array.compactMap { element in
+            guard JSONSerialization.isValidJSONObject(element),
+                  let elementData = try? JSONSerialization.data(withJSONObject: element) else { return nil }
+            return try? decoder.decode(T.self, from: elementData)
+        }
+        return (items, array.count)
+    }
+
+    /// Copies a file that didn't load to "<name>-unreadable-<date>.json" next to it.
+    private func keepCopy(of url: URL) -> URL? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        let name = url.deletingPathExtension().lastPathComponent
+        let copy = url.deletingLastPathComponent()
+            .appendingPathComponent("\(name)-unreadable-\(formatter.string(from: .now)).json")
+        do {
+            try FileManager.default.copyItem(at: url, to: copy)
+            return copy
+        } catch {
+            NSLog("Jot: couldn't keep a copy of \(url.path): \(error)")
+            return nil
+        }
+    }
+
+    /// Once a day, copies the files that just loaded into Backups/, keeping the last 7 days.
+    private func backUp() {
+        let fm = FileManager.default
+        let dir = fileURL.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true)
+        let day = Date.now.formatted(.iso8601.year().month().day())
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            for source in [fileURL, groupsURL] where fm.fileExists(atPath: source.path) {
+                let name = source.deletingPathExtension().lastPathComponent
+                let target = dir.appendingPathComponent("\(name)-\(day).json")
+                if !fm.fileExists(atPath: target.path) { try fm.copyItem(at: source, to: target) }
+                // Dated names sort oldest first.
+                let dated = try fm.contentsOfDirectory(atPath: dir.path)
+                    .filter { $0.hasPrefix("\(name)-") && $0.hasSuffix(".json") }
+                    .sorted()
+                for old in dated.dropLast(7) { try? fm.removeItem(at: dir.appendingPathComponent(old)) }
+            }
+        } catch {
+            NSLog("Jot: backup failed: \(error)")
         }
     }
 
@@ -435,16 +548,33 @@ final class NoteStore {
     }
 
     func save() {
+        guard !savingBlocked else { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(notes) {
-            try? data.write(to: fileURL, options: .atomic)
-        }
-        if let data = try? encoder.encode(groups) {
-            try? data.write(to: groupsURL, options: .atomic)
+        do {
+            try encoder.encode(notes).write(to: fileURL, options: .atomic)
+            try encoder.encode(groups).write(to: groupsURL, options: .atomic)
+            saveFailing = false
+        } catch {
+            NSLog("Jot: saving failed: \(error)")
+            guard !saveFailing else { return }
+            saveFailing = true
+            storageProblem = StorageProblem(
+                title: "Jot couldn't save your notes",
+                message: "\(error.localizedDescription) Your changes are still open, and Jot will keep trying to save them as you edit.",
+                file: nil
+            )
         }
     }
+}
+
+/// Something went wrong reading or writing the notes files; shown as a modal in the main window.
+struct StorageProblem: Equatable {
+    var title: String
+    var message: String
+    /// A file worth showing in Finder (the kept copy of a damaged file), if any.
+    var file: URL?
 }
 
 extension Note {
