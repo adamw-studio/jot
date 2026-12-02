@@ -227,6 +227,11 @@ struct RichTextEditor: NSViewRepresentable {
         formatter.textView = textView
         context.coordinator.textView = textView
         context.coordinator.load(text)
+        // Made with a zero frame, the text view's max size is zero too, so it never grows taller
+        // than that: long notes drew past its bottom edge but the scroll view had nothing to
+        // scroll. Let it grow with its text.
+        textView.minSize = .zero
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
 
         let scrollView = NSScrollView()
         scrollView.drawsBackground = false
