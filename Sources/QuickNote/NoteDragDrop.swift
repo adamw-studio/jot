@@ -88,7 +88,11 @@ struct NoteRowDrop: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
+        // End the session first: the list reorders under the pointer, and the row that lands
+        // there still gets a late "drag over me" call, which would put the line back with
+        // nothing left to clear it.
         let ids = NoteDragSession.ids
+        NoteDragSession.ids = []
         spot = nil
         guard !ids.isEmpty else { return false }
         let below = info.location.y > Layout.rowHeight / 2
@@ -103,11 +107,14 @@ struct NoteRowDrop: DropDelegate {
         }
         if let target, moving.contains(target) { return false }   // dropped onto itself
         withAnimation(.snappy) { store.reorder(ids, before: target) }
-        NoteDragSession.ids = []
         return true
     }
 
     private func update(_ info: DropInfo) {
+        guard !NoteDragSession.ids.isEmpty else {   // the drop already happened
+            if spot != nil { spot = nil }
+            return
+        }
         let next = NoteDropSpot(noteID: noteID, below: info.location.y > Layout.rowHeight / 2)
         if spot != next { spot = next }
     }
@@ -136,7 +143,7 @@ struct GroupTileDrop: DropDelegate {
         info.hasItemsConforming(to: [.jotNotes])
     }
 
-    func dropEntered(info: DropInfo) { targeted = true }
+    func dropEntered(info: DropInfo) { targeted = !NoteDragSession.ids.isEmpty }
     func dropExited(info: DropInfo) { targeted = false }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
@@ -146,9 +153,9 @@ struct GroupTileDrop: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         targeted = false
         let ids = NoteDragSession.ids
+        NoteDragSession.ids = []
         guard !ids.isEmpty else { return false }
         withAnimation(.snappy) { store.move(ids, to: groupID) }
-        NoteDragSession.ids = []
         return true
     }
 }
