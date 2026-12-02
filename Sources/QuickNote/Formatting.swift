@@ -177,7 +177,8 @@ private struct FormatToggleStyle: ButtonStyle {
                         .fill(configuration.isPressed || isOn ? Tokens.rowSelected : (hovering ? Tokens.rowHover : .clear))
                 )
                 .contentShape(Rectangle())
-                .animation(.easeOut(duration: 0.12), value: hovering)
+                .pressFeedback(configuration.isPressed, scale: 0.94)
+                .animation(Motion.hover, value: hovering)
                 .onHover { hovering = $0 }
         }
     }

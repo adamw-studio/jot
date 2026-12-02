@@ -245,6 +245,52 @@ struct FocusGuard: NSViewRepresentable {
     }
 }
 
+// MARK: - Motion
+
+/// One set of curves and timings for the whole app, so every animation feels like the same hand.
+/// The built-in easings are too soft; this ease-out starts fast (instant feedback) and settles
+/// gently. Frequent actions (arrow keys, switching notes, row hover) deliberately don't animate.
+enum Motion {
+    /// Strong ease-out, for anything entering, exiting or responding to the pointer.
+    static func easeOut(_ duration: Double) -> Animation {
+        .timingCurve(0.23, 1, 0.32, 1, duration: duration)
+    }
+    /// Hover fills and colour changes.
+    static let hover = Animation.easeOut(duration: 0.12)
+    /// Press down quickly, release a touch slower.
+    static let pressIn = easeOut(0.1)
+    static let pressOut = easeOut(0.18)
+}
+
+/// Scales a pressable element down slightly while pressed, so the UI visibly hears the click.
+/// Skipped with Reduce Motion (the pressed fill still shows).
+private struct PressFeedback: ViewModifier {
+    let pressed: Bool
+    let scale: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(pressed && !reduceMotion ? scale : 1)
+            .animation(pressed ? Motion.pressIn : Motion.pressOut, value: pressed)
+    }
+}
+
+extension View {
+    func pressFeedback(_ pressed: Bool, scale: CGFloat = 0.97) -> some View {
+        modifier(PressFeedback(pressed: pressed, scale: scale))
+    }
+}
+
+/// For custom-drawn buttons (group tiles, recent rows): no chrome, just press feedback.
+struct PressableButtonStyle: ButtonStyle {
+    var scale: CGFloat = 0.97
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.pressFeedback(configuration.isPressed, scale: scale)
+    }
+}
+
 // MARK: - Buttons
 
 /// Compact text button (24pt, 8pt corners, 13pt medium) on the same scale as the icon buttons.
@@ -280,7 +326,8 @@ private struct CompactButtonBody: View {
             .overlay(prominent ? nil : shape.strokeBorder(Tokens.border, lineWidth: 1))
             .opacity(isEnabled ? 1 : 0.35)
             .contentShape(shape)
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .pressFeedback(configuration.isPressed && isEnabled)
+            .animation(Motion.hover, value: hovering)
             .onHover { hovering = $0 }
     }
 }

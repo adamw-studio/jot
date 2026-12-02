@@ -6,6 +6,7 @@ import SwiftUI
 /// corners. It holds briefly, then fades into the notes.
 struct LaunchScreen: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
 
     private static let year = String(Calendar.current.component(.year, from: .now))
@@ -18,7 +19,10 @@ struct LaunchScreen: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 66, height: 66)
-                .scaleEffect(appeared ? 1 : 0.92)
+                // Seen once per launch, so it can afford a little delight: the icon settles in
+                // from slightly small and soft. Reduce Motion keeps only the fade.
+                .scaleEffect(appeared || reduceMotion ? 1 : 0.92)
+                .blur(radius: appeared || reduceMotion ? 0 : 4)
                 .opacity(appeared ? 1 : 0)
 
             VStack {
@@ -38,7 +42,7 @@ struct LaunchScreen: View {
         }
         .ignoresSafeArea()
         .onAppear {
-            withAnimation(.easeOut(duration: 0.5)) { appeared = true }
+            withAnimation(Motion.easeOut(0.6)) { appeared = true }
         }
     }
 }
@@ -80,7 +84,7 @@ struct MainWindowRoot: View {
             guard showingLaunchScreen else { return }
             Self.hasShownLaunchScreen = true
             try? await Task.sleep(for: .seconds(1.3))
-            withAnimation(.easeInOut(duration: 0.45)) { showingLaunchScreen = false }
+            withAnimation(Motion.easeOut(0.35)) { showingLaunchScreen = false }
         }
     }
 }

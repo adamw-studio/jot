@@ -174,7 +174,7 @@ struct SidebarResizeHandle: View {
             .onTapGesture(count: 2) {
                 withAnimation(.snappy) { width = Layout.sidebarWidth }
             }
-            .animation(.easeOut(duration: 0.12), value: active)
+            .animation(Motion.hover, value: active)
             .help("Drag to resize the sidebar. Double-click to reset.")
     }
 }
@@ -295,7 +295,8 @@ struct NoteListKeys: NSViewRepresentable {
             switch event.keyCode {
             case 125, 126: // ↓ ↑
                 guard mods.isEmpty || mods == .shift else { return false }
-                withAnimation(.snappy) { store.moveSelection(by: event.keyCode == 125 ? 1 : -1, extend: mods == .shift) }
+                // No animation: arrow keys are pressed constantly, and motion would make them lag.
+                store.moveSelection(by: event.keyCode == 125 ? 1 : -1, extend: mods == .shift)
                 return true
             case 51, 117: // Delete, ⌦
                 guard mods.isEmpty else { return false }
@@ -369,7 +370,8 @@ private struct GhostIconBody: View {
                     .fill(configuration.isPressed ? Tokens.rowSelected : (hovering ? Tokens.rowHover : .clear))
             )
             .contentShape(Rectangle())
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .pressFeedback(configuration.isPressed, scale: 0.94)
+            .animation(Motion.hover, value: hovering)
             .onHover { hovering = $0 }
     }
 }
@@ -502,9 +504,9 @@ struct GroupTile: View {
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle(scale: 0.96))
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(Motion.hover, value: hovering)
         .help("\(group.name) · \(store.noteCount(in: group.id)) notes")
         .contextMenu {
             Button("Rename…") { store.pendingRenameGroupID = group.id }
@@ -598,9 +600,11 @@ struct SearchField: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Tokens.textTertiary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle(scale: 0.9))
+                .transition(.opacity.combined(with: .scale(0.8)))
             }
         }
+        .animation(Motion.easeOut(0.15), value: text.isEmpty)
         .padding(.horizontal, Layout.rowPadding)
         .frame(height: Layout.rowHeight)
         .background(
@@ -611,7 +615,7 @@ struct SearchField: View {
         .onHover { hovering = $0 }
         .onTapGesture { focused.wrappedValue = true } // whole pill is clickable, not just the text
         .animation(.easeOut(duration: 0.15), value: focused.wrappedValue)
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(Motion.hover, value: hovering)
     }
 }
 
@@ -754,13 +758,20 @@ struct EditorView: View {
                     }
                     .overlay(alignment: .topLeading) {
                         GeometryReader { proxy in
-                            if let rect = selectionRect {
-                                FormatBar(formatter: formatter)
-                                    .offset(Self.formatBarOffset(for: rect, in: proxy.size))
-                                    .transition(.opacity)
+                            ZStack(alignment: .topLeading) {
+                                if let rect = selectionRect {
+                                    let origin = Self.formatBarOffset(for: rect, in: proxy.size)
+                                    // Placed by alignment guides (not .offset) so the scale-in
+                                    // grows from the bar's own edge nearest the selection.
+                                    FormatBar(formatter: formatter)
+                                        .alignmentGuide(.leading) { _ in -origin.width }
+                                        .alignmentGuide(.top) { _ in -origin.height }
+                                        .transition(Self.formatBarTransition(above: origin.height < rect.minY))
+                                }
                             }
+                            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                         }
-                        .animation(.easeOut(duration: 0.12), value: selectionRect == nil)
+                        .animation(Motion.easeOut(0.16), value: selectionRect == nil)
                     }
                     // 22pt body lines put the first glyph line 3pt below the line box top.
                     .padding(.top, Layout.titleToBody + Tokens.bodyLineSpacing / 2)
@@ -803,6 +814,19 @@ struct EditorView: View {
         let above = rect.minY - bar.height - 6
         let y = above >= -roomAboveEditor ? above : rect.maxY + 6
         return CGSize(width: x, height: y)
+    }
+
+    /// The format bar grows out of the selection (from its bottom edge when above it, top edge
+    /// when below) and leaves faster than it arrives. Reduce Motion keeps just the fade.
+    static func formatBarTransition(above: Bool) -> AnyTransition {
+        let fadeOut = AnyTransition.opacity.animation(.easeOut(duration: 0.1))
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            return .asymmetric(insertion: .opacity, removal: fadeOut)
+        }
+        return .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: above ? .bottom : .top)),
+            removal: fadeOut
+        )
     }
 
     /// What an edit of the displayed "Untitled" means. Text inserted anywhere in it (wherever the
@@ -939,10 +963,10 @@ struct QuickCaptureView: View {
             CapturePanel.shared.close()
             return
         }
-        withAnimation { savedFlash = true }
+        withAnimation(Motion.easeOut(0.2)) { savedFlash = true }
         Task {
             try? await Task.sleep(for: .seconds(1.6))
-            withAnimation { savedFlash = false }
+            withAnimation(Motion.easeOut(0.25)) { savedFlash = false }
         }
     }
 
@@ -985,7 +1009,8 @@ private struct RecentNoteRow: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle(scale: 0.98))
         .onHover { hovering = $0 }
+        .animation(Motion.hover, value: hovering)
     }
 }
