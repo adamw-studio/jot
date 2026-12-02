@@ -64,8 +64,19 @@ final class RichFormatter {
 
     func setBlock(_ kind: BlockKind) {
         guard let textView else { return }
+        if kind == .table {
+            TableEditing.insertTable(in: textView)
+            refresh()
+            return
+        }
         let s = textView.string as NSString
         var selection = textView.selectedRange()
+        // Table cells keep their type (a list marker in a cell would end up in the table's text).
+        if let storage = textView.textStorage, !TableText.spans(in: storage, touching: selection).isEmpty
+            || TableText.table(at: selection.location, in: storage) != nil {
+            NSSound.beep()
+            return
+        }
         // A selection that starts on the previous line's newline doesn't include that line.
         if selection.length > 0, selection.location < s.length, s.character(at: selection.location) == 10 {
             selection = NSRange(location: selection.location + 1, length: selection.length - 1)
@@ -155,7 +166,7 @@ private struct BlockMenu: View {
 
     private static let shortcuts: [BlockKind: String] = [
         .text: "⌥⌘0", .heading1: "⌥⌘1", .heading2: "⌥⌘2", .heading3: "⌥⌘3",
-        .numbered: "⇧⌘7", .bullet: "⇧⌘8", .checklist: "⇧⌘9",
+        .numbered: "⇧⌘7", .bullet: "⇧⌘8", .checklist: "⇧⌘9", .table: "⌥⌘T",
     ]
 
     var body: some View {

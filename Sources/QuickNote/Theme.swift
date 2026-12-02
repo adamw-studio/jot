@@ -41,6 +41,12 @@ enum NSTokens {
     static let textSecondary = dynamic(rgb(0x000000, 0.5), rgb(0xFFFFFF, 0.55))
     static let textTertiary = dynamic(rgb(0x000000, 0.3), rgb(0xFFFFFF, 0.35))
     static let codeBackground = dynamic(rgb(0x000000, 0.05), rgb(0xFFFFFF, 0.08))
+    static let bg = dynamic(rgb(0xFFFFFF), rgb(0x1E1E1E))
+    static let border = dynamic(rgb(0xE6E6E6), rgb(0x3A3A3A))
+    /// A table's header row: the `tile` fill.
+    static let tableHeader = dynamic(rgb(0x000000, 0.045), rgb(0xFFFFFF, 0.06))
+    /// A table handle under the pointer or with its menu open: `rowHover`.
+    static let handleActive = dynamic(rgb(0xEDEDED), rgb(0x333333))
 }
 
 /// Design tokens from the Quick Notes Figma file (variables on the "Note Modal" frame).
