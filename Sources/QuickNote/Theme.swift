@@ -405,13 +405,19 @@ enum Snapshot {
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
 
-    static func render(to path: String, mode: AppearanceMode = .light, fullScreen: Bool = false, focusSearch: Bool = false) {
+    static func render(to path: String, mode: AppearanceMode = .light, fullScreen: Bool = false, focusSearch: Bool = false,
+                       deleteFirst: Bool = false, showTrash: Bool = false) {
         _ = NSApplication.shared
         UserDefaults.standard.set(mode.rawValue, forKey: AppearanceMode.storageKey)
         mode.apply()
         // Full screen can't be entered offscreen: render at a 16" MacBook Pro screen size instead.
         let size = fullScreen ? NSSize(width: 1728, height: 1117) : NSSize(width: 1024, height: 690)
         let store = NoteStore()
+        if deleteFirst, let id = store.visibleNotes.first?.id {
+            store.delete([id], undoManager: nil)
+            store.save()
+        }
+        if showTrash { store.toggleTrash() }
         let host = NSHostingView(rootView: ContentView().environment(store))
         host.frame = NSRect(origin: .zero, size: size)
         // Same chrome as the real window (hidden, transparent title bar over full-size content),

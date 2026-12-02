@@ -217,6 +217,7 @@ struct OverlayHost: View {
         store.pendingRenameGroupID = nil
         store.pendingDeleteIDs = nil
         store.storageProblem = nil
+        store.pendingPermanentDeleteIDs = nil
     }
 
     private func confirmModal(_ text: String) {
@@ -227,6 +228,8 @@ struct OverlayHost: View {
             store.renameGroup(id, to: text)
         case .delete(let ids, _):
             withAnimation(.snappy) { store.delete(ids, undoManager: undoManager) }
+        case .deleteForever(let ids, _):
+            withAnimation(.snappy) { store.deletePermanently(ids) }
         case .storage, nil:
             break
         }
@@ -320,6 +323,7 @@ enum ModalKind: Equatable {
     case newGroup([UUID])
     case rename(UUID, String)
     case delete([UUID], String)
+    case deleteForever([UUID], String)
     case storage(StorageProblem)
 
     var id: String {
@@ -327,6 +331,7 @@ enum ModalKind: Equatable {
         case .newGroup: "newGroup"
         case .rename(let id, _): "rename-\(id)"
         case .delete: "delete"
+        case .deleteForever: "deleteForever"
         case .storage: "storage"
         }
     }
@@ -334,6 +339,16 @@ enum ModalKind: Equatable {
     @MainActor static func current(in store: NoteStore) -> ModalKind? {
         // A problem with the notes files comes before anything else.
         if let problem = store.storageProblem { return .storage(problem) }
+        if let ids = store.pendingPermanentDeleteIDs, !ids.isEmpty {
+            let title = if ids.count == 1 {
+                "Delete “\(store.trashItem(ids[0])?.note.displayTitle ?? "")” permanently?"
+            } else if ids.count == store.trash.count {
+                "Empty Recently Deleted?"
+            } else {
+                "Delete \(ids.count) notes permanently?"
+            }
+            return .deleteForever(ids, title)
+        }
         if let ids = store.pendingDeleteIDs {
             let title = ids.count == 1
                 ? "Delete “\(store.note(ids[0])?.displayTitle ?? "")”?"
@@ -360,7 +375,7 @@ private struct ModalView: View {
         switch kind {
         case .newGroup: "New Group"
         case .rename: "Rename Group"
-        case .delete(_, let title): title
+        case .delete(_, let title), .deleteForever(_, let title): title
         case .storage(let problem): problem.title
         }
     }
@@ -369,7 +384,8 @@ private struct ModalView: View {
         switch kind {
         case .newGroup(let ids): ids.count == 1 ? "Name a group for this note." : "Name a group for these \(ids.count) notes."
         case .rename: "Choose a new name for this group."
-        case .delete: "You can undo this with ⌘Z."
+        case .delete(let ids, _): "\(ids.count == 1 ? "It" : "They")'ll stay in Recently Deleted for \(DeletedNote.keepDays) days."
+        case .deleteForever(let ids, _): ids.count == 1 ? "This note will be deleted. This can't be undone." : "\(ids.count) notes will be deleted. This can't be undone."
         case .storage(let problem): problem.message
         }
     }
@@ -377,10 +393,15 @@ private struct ModalView: View {
     private var hasField: Bool {
         switch kind {
         case .newGroup, .rename: true
-        case .delete, .storage: false
+        case .delete, .deleteForever, .storage: false
         }
     }
-    private var isDelete: Bool { if case .delete = kind { true } else { false } }
+    private var isDelete: Bool {
+        switch kind {
+        case .delete, .deleteForever: true
+        default: false
+        }
+    }
     /// A storage problem only needs acknowledging: no Cancel, and "Show in Finder" when there's a file.
     private var storageProblem: StorageProblem? { if case .storage(let p) = kind { p } else { nil } }
 
@@ -446,6 +467,7 @@ private struct ModalView: View {
         case .newGroup: "Create"
         case .rename: "Rename"
         case .delete(let ids, _): ids.count > 1 ? "Delete Notes" : "Delete"
+        case .deleteForever: "Delete Permanently"
         case .storage: "OK"
         }
     }

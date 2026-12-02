@@ -134,6 +134,13 @@ struct SidebarToolbar: View {
         // Figma: settings on the left; sort and new note on the right.
         HStack(spacing: Layout.iconSpacing) {
             SettingsButton()
+            Button {
+                withAnimation(.snappy) { store.toggleTrash() }
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(GhostIconButtonStyle(active: store.showingTrash))
+            .help(store.showingTrash ? "Back to notes" : "Recently Deleted")
             Spacer(minLength: 0)
             SortMenu()
             Button {
@@ -154,7 +161,16 @@ struct EditorCard: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Layout.cardRadius, style: .continuous)
         Group {
-            if store.selection.count > 1 {
+            if store.showingTrash {
+                if let item = store.trashItem(store.trashSelectedID) {
+                    DeletedNoteView(item: item).id(item.id)
+                } else {
+                    Text(store.trash.isEmpty ? "Notes you delete stay here for \(DeletedNote.keepDays) days" : "No note selected")
+                        .font(.bodyRegular)
+                        .foregroundStyle(Tokens.textTertiary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else if store.selection.count > 1 {
                 MultiSelectionView(count: store.selection.count)
             } else if let id = store.selectedID, store.note(id) != nil {
                 EditorView(id: id).id(id)
@@ -240,6 +256,19 @@ struct NoteListKeys: NSViewRepresentable {
             else { return false }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 .subtracting([.numericPad, .function, .capsLock])
+            if store.showingTrash {
+                switch event.keyCode {
+                case 125, 126 where mods.isEmpty:
+                    store.moveTrashSelection(by: event.keyCode == 125 ? 1 : -1)
+                    return true
+                case 51, 117 where mods.isEmpty:
+                    guard let id = store.trashSelectedID else { return false }
+                    store.pendingPermanentDeleteIDs = [id]
+                    return true
+                default:
+                    return false
+                }
+            }
             switch event.keyCode {
             case 125, 126: // ↓ ↑
                 guard mods.isEmpty || mods == .shift else { return false }
@@ -341,45 +370,49 @@ struct SidebarView: View {
             SearchField(text: $store.query, focused: $searchFocused)
 
             ScrollView {
-                if !store.groups.isEmpty {
-                    GroupGrid()
-                        .padding(.bottom, Layout.searchGap)
-                }
-                if let group = store.group(store.activeGroupID) {
-                    ActiveGroupHeader(group: group, count: notes.count)
-                }
-                LazyVStack(spacing: Layout.rowSpacing) {
-                    ForEach(notes) { note in
-                        NoteRow(note: note, selected: store.selection.contains(note.id))
-                            .onTapGesture {
-                                searchFocused = false
-                                let flags = NSEvent.modifierFlags
-                                store.click(note.id, extend: flags.contains(.shift), toggle: flags.contains(.command))
-                            }
-                            .contextMenu { NoteContextMenu(note: note) }
-                            // Drag to reorder (the whole selection when the note is part of it),
-                            // or onto a group tile to file it there.
-                            .onDrag {
-                                NoteDragSession.provider(for: store.targets(for: note.id))
-                            } preview: {
-                                NoteDragPreview(title: note.displayTitle, count: store.targets(for: note.id).count)
-                            }
-                            .onDrop(of: [.jotNotes], delegate: NoteRowDrop(noteID: note.id, store: store, spot: $dropSpot))
-                            .overlay(alignment: dropSpot?.below == true ? .bottom : .top) {
-                                if dropSpot?.noteID == note.id {
-                                    // Centred in the gap between rows.
-                                    DropIndicator()
-                                        .offset(y: (dropSpot?.below == true ? 1 : -1) * (Layout.rowSpacing / 2 + 0.5))
-                                }
-                            }
+                if store.showingTrash {
+                    TrashList()
+                } else {
+                    if !store.groups.isEmpty {
+                        GroupGrid()
+                            .padding(.bottom, Layout.searchGap)
                     }
+                    if let group = store.group(store.activeGroupID) {
+                        ActiveGroupHeader(group: group, count: notes.count)
+                    }
+                    LazyVStack(spacing: Layout.rowSpacing) {
+                        ForEach(notes) { note in
+                            NoteRow(note: note, selected: store.selection.contains(note.id))
+                                .onTapGesture {
+                                    searchFocused = false
+                                    let flags = NSEvent.modifierFlags
+                                    store.click(note.id, extend: flags.contains(.shift), toggle: flags.contains(.command))
+                                }
+                                .contextMenu { NoteContextMenu(note: note) }
+                                // Drag to reorder (the whole selection when the note is part of it),
+                                // or onto a group tile to file it there.
+                                .onDrag {
+                                    NoteDragSession.provider(for: store.targets(for: note.id))
+                                } preview: {
+                                    NoteDragPreview(title: note.displayTitle, count: store.targets(for: note.id).count)
+                                }
+                                .onDrop(of: [.jotNotes], delegate: NoteRowDrop(noteID: note.id, store: store, spot: $dropSpot))
+                                .overlay(alignment: dropSpot?.below == true ? .bottom : .top) {
+                                    if dropSpot?.noteID == note.id {
+                                        // Centred in the gap between rows.
+                                        DropIndicator()
+                                            .offset(y: (dropSpot?.below == true ? 1 : -1) * (Layout.rowSpacing / 2 + 0.5))
+                                    }
+                                }
+                        }
+                    }
+                    .padding(.bottom, Layout.margin)
+                    .animation(.snappy, value: notes.map(\.id))
                 }
-                .padding(.bottom, Layout.margin)
-                .animation(.snappy, value: notes.map(\.id))
             }
             .scrollIndicators(.never)
             .overlay(alignment: .topLeading) {
-                if notes.isEmpty {
+                if !store.showingTrash, notes.isEmpty {
                     Text(store.isSearching ? "No matches" : "No notes yet")
                         .font(.listTitle)
                         .foregroundStyle(Tokens.textTertiary)
@@ -619,6 +652,8 @@ struct SortMenu: View {
 struct NoteRow: View {
     let note: Note
     let selected: Bool
+    /// Replaces the edited date on the right (Recently Deleted shows the days left).
+    var stamp: String?
     @State private var hovering = false
 
     var body: some View {
@@ -628,14 +663,14 @@ struct NoteRow: View {
                 .foregroundStyle(selected ? Tokens.text : Tokens.textSecondary)
                 .lineLimit(1)
             Spacer(minLength: 8)
-            if note.pinned {
+            if note.pinned, stamp == nil {
                 Image(systemName: "pin.fill")
                     .font(.system(size: 8))
                     .foregroundStyle(Tokens.textTertiary)
                     .rotationEffect(.degrees(35))
                     .help("Pinned")
             }
-            Text(note.modified.listStamp)
+            Text(stamp ?? note.modified.listStamp)
                 .font(.listTitle)
                 .foregroundStyle(Tokens.textSecondary)
                 .lineLimit(1)
@@ -650,6 +685,121 @@ struct NoteRow: View {
         )
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+    }
+}
+
+// MARK: - Recently Deleted
+
+/// The sidebar while Recently Deleted is open: a header with Empty and close, then the deleted
+/// notes, newest first, each with the days it has left.
+struct TrashList: View {
+    @Environment(NoteStore.self) private var store
+
+    var body: some View {
+        let items = store.visibleTrash
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Recently Deleted")
+                    .font(.listTitle.weight(.medium))
+                    .foregroundStyle(Tokens.text)
+                    .lineLimit(1)
+                Text("\(store.trash.count)")
+                    .font(.listMeta)
+                    .foregroundStyle(Tokens.textTertiary)
+                Spacer(minLength: 4)
+                if !store.trash.isEmpty {
+                    Button("Empty") { store.pendingPermanentDeleteIDs = store.trash.map(\.id) }
+                        .buttonStyle(CompactButtonStyle())
+                        .help("Delete every note here permanently")
+                }
+                Button {
+                    withAnimation(.snappy) { store.toggleTrash() }
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(GhostIconButtonStyle())
+                .help("Back to notes")
+            }
+            .padding(.leading, Layout.rowPadding)
+            .frame(height: Layout.rowHeight)
+            .padding(.bottom, 2)
+
+            LazyVStack(spacing: Layout.rowSpacing) {
+                ForEach(items) { item in
+                    NoteRow(note: item.note, selected: store.trashSelectedID == item.id, stamp: item.daysLeftLabel)
+                        .help("Deleted \(item.deleted.listStamp) · removed for good in \(item.daysLeftLabel)")
+                        .onTapGesture { store.trashSelectedID = item.id }
+                        .contextMenu {
+                            Button("Restore") { withAnimation(.snappy) { store.restoreFromTrash([item.id]) } }
+                            Divider()
+                            Button("Delete Permanently…", role: .destructive) { store.pendingPermanentDeleteIDs = [item.id] }
+                        }
+                }
+            }
+            .padding(.bottom, Layout.margin)
+            .animation(.snappy, value: items.map(\.id))
+
+            if items.isEmpty {
+                Text(store.isSearching ? "No matches" : "Nothing here")
+                    .font(.listTitle)
+                    .foregroundStyle(Tokens.textTertiary)
+                    .padding(.horizontal, Layout.rowPadding)
+                    .padding(.top, 4)
+            }
+        }
+    }
+}
+
+/// A deleted note in the editor card: read-only, with Restore and Delete Permanently.
+struct DeletedNoteView: View {
+    let item: DeletedNote
+    @Environment(NoteStore.self) private var store
+    @State private var formatter = RichFormatter()
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            RichTextEditor(text: .constant(item.note.body), focusRequest: 0, formatter: formatter,
+                           selectionRect: .constant(nil), topInset: EditorView.bodyTopInset,
+                           bottomInset: EditorView.footerHeight, editable: false)
+                .modifier(EditorColumn())
+
+            EdgeBackdrop(edge: .top, solidFraction: (EditorView.headerHeight - 6) / EditorView.backdropHeight)
+                .frame(height: EditorView.backdropHeight)
+                .frame(maxWidth: .infinity)
+            EdgeBackdrop(edge: .bottom, solidFraction: 0.25)
+                .frame(height: EditorView.footerHeight)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: Layout.iconSpacing) {
+                    Text("Deleted \(item.deleted.formatted(.dateTime.weekday(.wide).day().month(.wide))) · \(item.daysLeftLabel) left")
+                        .font(.bodyRegular)
+                        .foregroundStyle(Tokens.textTertiary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Button {
+                        store.pendingPermanentDeleteIDs = [item.id]
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(GhostIconButtonStyle())
+                    .help("Delete permanently")
+                    Button("Restore") { withAnimation(.snappy) { store.restoreFromTrash([item.id]) } }
+                        .buttonStyle(CompactButtonStyle(prominent: true))
+                }
+                .frame(height: Layout.iconButton)
+
+                Text(item.note.title.isEmpty ? EditorView.defaultTitle : item.note.title)
+                    .font(.headingLarge)
+                    .tracking(-0.72)
+                    .foregroundStyle(item.note.title.isEmpty ? Tokens.textTertiary : Tokens.text)
+                    .lineLimit(1)
+                    .frame(height: 32)
+                    .padding(.top, Layout.headerToTitle)
+            }
+            .padding(.top, Layout.cardPadding)
+            .modifier(EditorColumn())
+        }
     }
 }
 

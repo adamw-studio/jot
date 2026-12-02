@@ -15,10 +15,12 @@ enum Entry {
             Snapshot.renderCapture(to: args[i + 1], mode: args.contains("--dark") ? .dark : .light)
             return
         }
-        // `QuickNote --snapshot out.png` renders the main window offscreen (for checking the UI).
+        // `QuickNote --snapshot out.png [--dark] [--delete-first] [--trash]` renders the main window
+        // offscreen (for checking the UI); --delete-first deletes the top note, --trash opens Recently Deleted.
         if let i = args.firstIndex(of: "--snapshot"), args.indices.contains(i + 1) {
             let mode = args.contains("--dark") ? AppearanceMode.dark : .light
-            Snapshot.render(to: args[i + 1], mode: mode, fullScreen: args.contains("--fullscreen"), focusSearch: args.contains("--focus-search"))
+            Snapshot.render(to: args[i + 1], mode: mode, fullScreen: args.contains("--fullscreen"), focusSearch: args.contains("--focus-search"),
+                            deleteFirst: args.contains("--delete-first"), showTrash: args.contains("--trash"))
             return
         }
         QuickNoteApp.main()
@@ -87,19 +89,19 @@ struct NoteCommands: Commands {
                 if let id = store.selectedID { withAnimation(.snappy) { store.togglePin(id) } }
             }
             .keyboardShortcut("p", modifiers: [.command, .shift])
-            .disabled(store.selectedID == nil)
+            .disabled(store.selectedID == nil || store.showingTrash)
 
             Button("Duplicate") {
                 if let id = store.selectedID { withAnimation(.snappy) { store.duplicate(id) } }
             }
             .keyboardShortcut("d")
-            .disabled(store.selectedID == nil)
+            .disabled(store.selectedID == nil || store.showingTrash)
 
             Button("Copy Note Text") {
                 if let id = store.selectedID { store.copyToPasteboard(id) }
             }
             .keyboardShortcut("c", modifiers: [.command, .shift])
-            .disabled(store.selectedID == nil)
+            .disabled(store.selectedID == nil || store.showingTrash)
 
             Divider()
 

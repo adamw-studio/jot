@@ -255,12 +255,15 @@ struct RichTextEditor: NSViewRepresentable {
     var topInset: CGFloat = 0
     /// Room below the last line, so a band drawn over the bottom edge doesn't cover it at the end.
     var bottomInset: CGFloat = 0
+    /// False shows the note read-only (still selectable), as in Recently Deleted.
+    var editable = true
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let textView = RichTextView.make()
         textView.isRichText = true
+        textView.isEditable = editable
         textView.importsGraphics = false
         textView.delegate = context.coordinator
         textView.textStorage?.delegate = context.coordinator
@@ -423,7 +426,7 @@ final class RichTextView: NoteTextView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, let formatter else { return super.performKeyEquivalent(with: event) }
+        guard window?.firstResponder === self, isEditable, let formatter else { return super.performKeyEquivalent(with: event) }
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         switch (mods, key) {
@@ -545,7 +548,7 @@ enum RichEditing {
     /// Clicking a checkbox ticks or unticks it (undoable). The click is matched by line (the text
     /// view's own hit-testing) and by x within the box at the start of that line.
     static func toggleCheckbox(at point: NSPoint, in textView: NSTextView) -> Bool {
-        guard let storage = textView.textStorage, storage.length > 0 else { return false }
+        guard textView.isEditable, let storage = textView.textStorage, storage.length > 0 else { return false }
         let s = storage.string as NSString
         let index = min(textView.characterIndexForInsertion(at: point), max(s.length - 1, 0))
         let paragraph = s.paragraphRange(for: NSRange(location: index, length: 0))

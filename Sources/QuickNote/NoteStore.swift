@@ -52,6 +52,19 @@ struct Note: Identifiable, Codable, Hashable {
     }
 }
 
+/// A note in Recently Deleted: kept for `keepDays` after it was deleted, then removed for good.
+struct DeletedNote: Codable, Identifiable, Hashable {
+    var note: Note
+    var deleted: Date
+
+    static let keepDays = 30
+    var id: UUID { note.id }
+    var expires: Date { Calendar.current.date(byAdding: .day, value: Self.keepDays, to: deleted) ?? deleted }
+    /// Whole days until it's removed (0 on its last day).
+    var daysLeft: Int { max(0, Calendar.current.dateComponents([.day], from: .now, to: expires).day ?? 0) }
+    var daysLeftLabel: String { daysLeft == 1 ? "1 day" : "\(daysLeft) days" }
+}
+
 /// A named set of notes, shown as a tile in the sidebar's group grid.
 struct NoteGroup: Identifiable, Codable, Hashable {
     var id = UUID()
@@ -91,6 +104,14 @@ enum SortOrder: String, CaseIterable, Identifiable {
 final class NoteStore {
     var notes: [Note] = []
     var groups: [NoteGroup] = []
+    /// Recently Deleted, newest first.
+    var trash: [DeletedNote] = []
+    /// The sidebar and editor show Recently Deleted instead of the notes.
+    var showingTrash = false
+    /// The deleted note shown in the editor while `showingTrash`.
+    var trashSelectedID: UUID?
+    /// Deleted notes waiting for confirmation before they're removed for good.
+    var pendingPermanentDeleteIDs: [UUID]?
     /// The note shown in the editor. Setting it from anywhere other than `click` resets the
     /// multi-selection to just this note.
     var selectedID: UUID? {
@@ -126,6 +147,7 @@ final class NoteStore {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private let fileURL: URL
     @ObservationIgnored private let groupsURL: URL
+    @ObservationIgnored private let trashURL: URL
     @ObservationIgnored private var selectionAnchor: UUID?
     /// Set when a notes file exists but couldn't be read or set aside: saving would write over
     /// it, so nothing is saved until the next launch.
@@ -139,6 +161,7 @@ final class NoteStore {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("notes.json")
         groupsURL = dir.appendingPathComponent("groups.json")
+        trashURL = dir.appendingPathComponent("trash.json")
 
         if let raw = UserDefaults.standard.string(forKey: "sortOrder"), let s = SortOrder(rawValue: raw) {
             sort = s
@@ -244,6 +267,7 @@ final class NoteStore {
     /// Show a note in the main window, clearing any search or group filter that would hide it.
     func reveal(_ id: UUID) {
         query = ""
+        showingTrash = false
         if let n = note(id), activeGroupID != nil, n.groupID != activeGroupID { activeGroupID = nil }
         selectedID = id
     }
@@ -297,6 +321,7 @@ final class NoteStore {
         notes.append(note)
         if select {
             query = ""
+            showingTrash = false
             selectedID = note.id
             focusTitleRequest = note.id
         }
@@ -350,7 +375,9 @@ final class NoteStore {
     }
 
     /// What "delete" acts on: the multi-selection if there is one, otherwise the open note.
+    /// Nothing while Recently Deleted is showing (deleting there is permanent, and separate).
     var deletionTargets: [UUID] {
+        guard !showingTrash else { return [] }
         let multiple = multiSelection
         return multiple.isEmpty ? (selectedID.map { [$0] } ?? []) : multiple
     }
@@ -372,6 +399,7 @@ final class NoteStore {
             selectedID = after ?? before
         }
         notes.removeAll { idSet.contains($0.id) }
+        trash.insert(contentsOf: removed.map { DeletedNote(note: $0.note, deleted: .now) }, at: 0)
         selection.subtract(idSet)
         scheduleSave()
 
@@ -382,6 +410,11 @@ final class NoteStore {
     }
 
     private func restore(_ removed: [(index: Int, note: Note)], undoManager: UndoManager?) {
+        let removedIDs = Set(removed.map(\.note.id))
+        // Undo after the note was already restored or deleted for good does nothing.
+        guard trash.contains(where: { removedIDs.contains($0.id) }) else { return }
+        trash.removeAll { removedIDs.contains($0.id) }
+        showingTrash = false
         for item in removed.sorted(by: { $0.index < $1.index }) {
             var note = item.note
             if let g = note.groupID, group(g) == nil { note.groupID = nil } // its group was deleted since
@@ -416,6 +449,67 @@ final class NoteStore {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
+    // MARK: Recently Deleted
+
+    /// Recently Deleted, newest first, narrowed by the search.
+    var visibleTrash: [DeletedNote] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return q.isEmpty ? trash : trash.filter { $0.note.matches(q) }
+    }
+
+    func trashItem(_ id: UUID?) -> DeletedNote? {
+        guard let id else { return nil }
+        return trash.first { $0.id == id }
+    }
+
+    /// Opens or closes Recently Deleted in the sidebar and editor.
+    func toggleTrash() {
+        showingTrash.toggle()
+        query = ""
+        if showingTrash { trashSelectedID = visibleTrash.first?.id }
+    }
+
+    /// Puts deleted notes back among the notes (ungrouped if their group is gone).
+    func restoreFromTrash(_ ids: [UUID]) {
+        let idSet = Set(ids)
+        let items = trash.filter { idSet.contains($0.id) }
+        guard !items.isEmpty else { return }
+        selectTrashNeighbour(of: idSet)
+        trash.removeAll { idSet.contains($0.id) }
+        for item in items {
+            var note = item.note
+            if let g = note.groupID, group(g) == nil { note.groupID = nil }
+            notes.append(note)
+        }
+        scheduleSave()
+    }
+
+    /// Removes deleted notes for good. Can't be undone.
+    func deletePermanently(_ ids: [UUID]) {
+        let idSet = Set(ids)
+        selectTrashNeighbour(of: idSet)
+        trash.removeAll { idSet.contains($0.id) }
+        scheduleSave()
+    }
+
+    /// ↑/↓ in Recently Deleted.
+    func moveTrashSelection(by delta: Int) {
+        let order = visibleTrash.map(\.id)
+        guard !order.isEmpty else { return }
+        let current = trashSelectedID.flatMap { order.firstIndex(of: $0) } ?? (delta > 0 ? -1 : order.count)
+        trashSelectedID = order[min(max(current + delta, 0), order.count - 1)]
+    }
+
+    /// Before `ids` leave Recently Deleted: selects the next item below them, else the one above.
+    private func selectTrashNeighbour(of ids: Set<UUID>) {
+        guard let current = trashSelectedID, ids.contains(current) else { return }
+        let order = visibleTrash.map(\.id)
+        let positions = order.indices.filter { ids.contains(order[$0]) }
+        let after = positions.max().flatMap { order[($0 + 1)...].first { !ids.contains($0) } }
+        let before = positions.min().flatMap { order[..<$0].last { !ids.contains($0) } }
+        trashSelectedID = after ?? before
+    }
+
     // MARK: Persistence
 
     /// Reads notes and groups. A file that won't read or decode is never written over: Jot keeps
@@ -436,6 +530,13 @@ final class NoteStore {
         if fm.fileExists(atPath: groupsURL.path) {
             groups = loadArray(from: groupsURL, what: "groups", decoder: decoder, issues: &issues, keptCopy: &keptCopy)
         }
+        if fm.fileExists(atPath: trashURL.path) {
+            trash = loadArray(from: trashURL, what: "recently deleted notes", decoder: decoder, issues: &issues, keptCopy: &keptCopy)
+        }
+        // Notes deleted more than 30 days ago go for good.
+        let trashCount = trash.count
+        trash.removeAll { $0.expires < .now }
+        let expired = trash.count != trashCount
         let restored = restoreMissingGroups()
         if restored > 0 {
             issues.append(restored == 1
@@ -456,7 +557,7 @@ final class NoteStore {
             )
         }
         // Write the welcome note, or the notes recovered from a damaged file.
-        if firstLaunch || !issues.isEmpty { save() }
+        if firstLaunch || !issues.isEmpty || expired { save() }
     }
 
     private func loadArray<T: Decodable>(from url: URL, what: String, decoder: JSONDecoder,
@@ -543,7 +644,7 @@ final class NoteStore {
         let day = Date.now.formatted(.iso8601.year().month().day())
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            for source in [fileURL, groupsURL] where fm.fileExists(atPath: source.path) {
+            for source in [fileURL, groupsURL, trashURL] where fm.fileExists(atPath: source.path) {
                 let name = source.deletingPathExtension().lastPathComponent
                 let target = dir.appendingPathComponent("\(name)-\(day).json")
                 if !fm.fileExists(atPath: target.path) { try fm.copyItem(at: source, to: target) }
@@ -575,6 +676,7 @@ final class NoteStore {
         do {
             try encoder.encode(notes).write(to: fileURL, options: .atomic)
             try encoder.encode(groups).write(to: groupsURL, options: .atomic)
+            try encoder.encode(trash).write(to: trashURL, options: .atomic)
             saveFailing = false
         } catch {
             NSLog("Jot: saving failed: \(error)")
