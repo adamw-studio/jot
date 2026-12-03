@@ -166,7 +166,13 @@ struct OverlayHost: View {
                         .transition(.opacity.animation(Motion.easeOut(0.2)))
                 }
                 if let presented {
-                    ModalView(kind: presented, confirm: confirmModal, cancel: cancelModal)
+                    Group {
+                        if presented == .shortcut {
+                            ShortcutModal(close: cancelModal)
+                        } else {
+                            ModalView(kind: presented, confirm: confirmModal, cancel: cancelModal)
+                        }
+                    }
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .id(presented.id)
                         .transition(.asymmetric(
@@ -220,6 +226,7 @@ struct OverlayHost: View {
         store.pendingDeleteIDs = nil
         store.storageProblem = nil
         store.pendingPermanentDeleteIDs = nil
+        store.editingShortcut = false
     }
 
     private func confirmModal(_ text: String) {
@@ -232,7 +239,7 @@ struct OverlayHost: View {
             withAnimation(.snappy) { store.delete(ids, undoManager: undoManager) }
         case .deleteForever(let ids, _):
             withAnimation(.snappy) { store.deletePermanently(ids) }
-        case .storage, nil:
+        case .storage, .shortcut, nil:
             break
         }
         cancelModal()
@@ -325,6 +332,7 @@ enum ModalKind: Equatable {
     case delete([UUID], String)
     case deleteForever([UUID], String)
     case storage(StorageProblem)
+    case shortcut
 
     var id: String {
         switch self {
@@ -333,6 +341,7 @@ enum ModalKind: Equatable {
         case .delete: "delete"
         case .deleteForever: "deleteForever"
         case .storage: "storage"
+        case .shortcut: "shortcut"
         }
     }
 
@@ -357,6 +366,7 @@ enum ModalKind: Equatable {
         }
         if let ids = store.pendingGroupNoteIDs { return .newGroup(ids) }
         if let id = store.pendingRenameGroupID, let group = store.group(id) { return .rename(id, group.name) }
+        if store.editingShortcut { return .shortcut }
         return nil
     }
 }
@@ -377,6 +387,7 @@ private struct ModalView: View {
         case .rename: "Rename Group"
         case .delete(_, let title), .deleteForever(_, let title): title
         case .storage(let problem): problem.title
+        case .shortcut: ""
         }
     }
 
@@ -387,13 +398,14 @@ private struct ModalView: View {
         case .delete(let ids, _): "\(ids.count == 1 ? "It" : "They")'ll stay in Recently Deleted for \(DeletedNote.keepDays) days."
         case .deleteForever(let ids, _): ids.count == 1 ? "This note will be deleted. This can't be undone." : "\(ids.count) notes will be deleted. This can't be undone."
         case .storage(let problem): problem.message
+        case .shortcut: ""
         }
     }
 
     private var hasField: Bool {
         switch kind {
         case .newGroup, .rename: true
-        case .delete, .deleteForever, .storage: false
+        case .delete, .deleteForever, .storage, .shortcut: false
         }
     }
     private var isDelete: Bool {
@@ -468,8 +480,101 @@ private struct ModalView: View {
         case .rename: "Rename"
         case .delete(let ids, _): ids.count > 1 ? "Delete Notes" : "Delete"
         case .deleteForever: "Delete Permanently"
-        case .storage: "OK"
+        case .storage, .shortcut: "OK"
         }
+    }
+}
+
+/// Records a new system-wide shortcut: the modal card with a key well that shows whatever
+/// combination is pressed. Esc cancels and Return saves (both untouched by the recorder); the
+/// current shortcut is paused meanwhile so pressing it records it rather than opening the card.
+private struct ShortcutModal: View {
+    let close: () -> Void
+    @State private var candidate: HotKeyShortcut?
+    @State private var needsModifier = false
+    @State private var monitor: Any?
+
+    private var current: HotKeyShortcut { GlobalHotKey.status.shortcut }
+    private var canSave: Bool { candidate != nil && candidate != current }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.radiusL, style: .continuous)
+        let well = RoundedRectangle(cornerRadius: Layout.rowRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Quick Capture Shortcut")
+                .font(.headingSmall)
+                .foregroundStyle(Tokens.text)
+            Text("Press the keys that should open Mini Jot from any app.")
+                .font(.bodyRegular)
+                .foregroundStyle(Tokens.textSecondary)
+                .padding(.top, 4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                ShortcutKeys((candidate ?? current).display)
+                    .opacity(candidate == nil ? 0.6 : 1)
+                Text(needsModifier ? "Include ⌘, ⌥ or ⌃" : (candidate == nil ? "Type a shortcut" : ""))
+                    .font(.listMeta)
+                    .foregroundStyle(needsModifier ? Color(nsColor: .systemOrange) : Tokens.textTertiary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Layout.rowPadding)
+            .frame(height: 36)
+            .background(well.fill(Tokens.bg))
+            .overlay(well.strokeBorder(Tokens.textTertiary, lineWidth: 1))
+            .padding(.top, 12)
+            .animation(Motion.hover, value: candidate)
+            .animation(Motion.hover, value: needsModifier)
+
+            HStack(spacing: Layout.iconSpacing) {
+                if (candidate ?? current) != .standard {
+                    Button("Use \(HotKeyShortcut.standard.display)") { candidate = .standard; needsModifier = false }
+                        .buttonStyle(CompactButtonStyle())
+                }
+                Spacer()
+                Button("Cancel", action: close)
+                    .buttonStyle(CompactButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    if let candidate { GlobalHotKey.setShortcut(candidate) }
+                    close()
+                }
+                .buttonStyle(CompactButtonStyle(prominent: true))
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSave)
+            }
+            .padding(.top, 16)
+        }
+        .padding(16)
+        .frame(width: 320)
+        .background(shape.fill(Tokens.bg))
+        .overlay(shape.strokeBorder(Tokens.border, lineWidth: 1))
+        .shadow(color: .black.opacity(0.18), radius: 24, y: 8)
+        .onAppear {
+            GlobalHotKey.pause()
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                MainActor.assumeIsolated { record(event) } ? nil : event
+            }
+        }
+        .onDisappear {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            GlobalHotKey.resume()
+        }
+    }
+
+    /// Returns true when the key press was taken as (an attempt at) a shortcut.
+    private func record(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        // Plain Esc and Return stay with the buttons.
+        if flags.isEmpty, [53, 36, 76].contains(event.keyCode) { return false }
+        if let shortcut = HotKeyShortcut(event: event) {
+            candidate = shortcut
+            needsModifier = false
+        } else {
+            needsModifier = true
+        }
+        return true
     }
 }
 

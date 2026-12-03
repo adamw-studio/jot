@@ -142,6 +142,8 @@ final class NoteStore {
     var pendingGroupNoteIDs: [UUID]?
     /// Group waiting for a new name (drives the rename prompt).
     var pendingRenameGroupID: UUID?
+    /// Drives the "record a new quick capture shortcut" prompt.
+    var editingShortcut = false
     /// Set when a note is created from the main window: its editor puts the cursor in the title.
     var focusTitleRequest: UUID?
     var query = ""

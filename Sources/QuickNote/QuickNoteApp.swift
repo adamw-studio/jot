@@ -22,11 +22,13 @@ enum Entry {
             return
         }
         // `QuickNote --snapshot out.png [--dark] [--delete-first] [--trash]` renders the main window
-        // offscreen (for checking the UI); --delete-first deletes the top note, --trash opens Recently Deleted.
+        // offscreen (for checking the UI); --delete-first deletes the top note, --trash opens Recently Deleted,
+        // --shortcut-modal opens the quick capture shortcut recorder.
         if let i = args.firstIndex(of: "--snapshot"), args.indices.contains(i + 1) {
             let mode = args.contains("--dark") ? AppearanceMode.dark : .light
             Snapshot.render(to: args[i + 1], mode: mode, fullScreen: args.contains("--fullscreen"), focusSearch: args.contains("--focus-search"),
-                            deleteFirst: args.contains("--delete-first"), showTrash: args.contains("--trash"))
+                            deleteFirst: args.contains("--delete-first"), showTrash: args.contains("--trash"),
+                            shortcutModal: args.contains("--shortcut-modal"))
             return
         }
         // `QuickNote --markdown-roundtrip < note.md` loads Markdown into the editor's text, styles

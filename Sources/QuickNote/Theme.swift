@@ -539,7 +539,7 @@ enum Snapshot {
     }
 
     static func render(to path: String, mode: AppearanceMode = .light, fullScreen: Bool = false, focusSearch: Bool = false,
-                       deleteFirst: Bool = false, showTrash: Bool = false) {
+                       deleteFirst: Bool = false, showTrash: Bool = false, shortcutModal: Bool = false) {
         _ = NSApplication.shared
         UserDefaults.standard.set(mode.rawValue, forKey: AppearanceMode.storageKey)
         mode.apply()
@@ -551,6 +551,7 @@ enum Snapshot {
             store.save()
         }
         if showTrash { store.toggleTrash() }
+        store.editingShortcut = shortcutModal
         let host = NSHostingView(rootView: ContentView().environment(store))
         host.frame = NSRect(origin: .zero, size: size)
         // Same chrome as the real window (hidden, transparent title bar over full-size content),

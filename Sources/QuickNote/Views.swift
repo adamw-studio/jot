@@ -312,6 +312,7 @@ struct NoteListKeys: NSViewRepresentable {
 /// Gear icon that opens the appearance menu.
 struct SettingsButton: View {
     @AppStorage(AppearanceMode.storageKey) private var appearance: AppearanceMode = .light
+    @Environment(NoteStore.self) private var store
     @AppStorage(GlobalHotKey.storageKey) private var shortcutEnabled = true
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
 
@@ -328,14 +329,34 @@ struct SettingsButton: View {
                                               shortcut: GlobalHotKey.display, checked: shortcutEnabled) {
                 shortcutEnabled.toggle()
             }))
+            if shortcutEnabled && GlobalHotKey.status.unavailable {
+                // macOS refused the shortcut: say so, and let them retry once it's free.
+                entries.append(.item(DropdownItem(title: "\(GlobalHotKey.display) is used by another app · Retry",
+                                                  icon: "exclamationmark.triangle.fill",
+                                                  tint: Color(nsColor: .systemOrange)) {
+                    GlobalHotKey.setEnabled(true)
+                }))
+            }
+            entries.append(.item(DropdownItem(title: "Change Shortcut…", icon: "command") {
+                store.editingShortcut = true
+            }))
             entries.append(.item(DropdownItem(title: "Launch at Login", icon: "power", checked: launchAtLogin) {
                 launchAtLogin = LaunchAtLogin.set(!launchAtLogin)
             }))
             return entries
         } label: { _ in
             Image(systemName: "gearshape")
+                .overlay(alignment: .topTrailing) {
+                    if shortcutEnabled && GlobalHotKey.status.unavailable {
+                        Circle()
+                            .fill(Color(nsColor: .systemOrange))
+                            .frame(width: 6, height: 6)
+                            .offset(x: 2, y: -1)
+                    }
+                }
         }
-        .help("Settings")
+        .help(shortcutEnabled && GlobalHotKey.status.unavailable
+              ? "Settings · \(GlobalHotKey.display) is used by another app" : "Settings")
         .onChange(of: shortcutEnabled) { GlobalHotKey.setEnabled(shortcutEnabled) }
         .onAppear { launchAtLogin = LaunchAtLogin.isEnabled }
     }
