@@ -809,7 +809,7 @@ struct DeletedNoteView: View {
                 .frame(height: Layout.iconButton)
 
                 Text(item.note.title.isEmpty ? EditorView.defaultTitle : item.note.title)
-                    .font(.headingLarge)
+                    .font(.headingLarge.weight(.bold))   // same weight as the editable title
                     .tracking(-0.72)
                     .foregroundStyle(item.note.title.isEmpty ? Tokens.textTertiary : Tokens.text)
                     .lineLimit(1)

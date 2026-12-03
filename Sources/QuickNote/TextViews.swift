@@ -198,7 +198,7 @@ struct TitleEditor: NSViewRepresentable {
     var focusRequest: Int
     var onSubmit: () -> Void
 
-    static let font = NSFont.systemFont(ofSize: 24, weight: .medium)
+    static let font = NSFont.systemFont(ofSize: 24, weight: .bold)
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
