@@ -11,7 +11,7 @@ rm -rf "$APP" build/AppIcon.icon
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/AppIcon.icon/Assets
 cp "$BIN" "$APP/Contents/MacOS/Jot"
 cp Info.plist "$APP/Contents/Info.plist"
-cp Assets/MenuBarIcon.svg Assets/AppIcon.svg Assets/AppIcon-Dark.svg Assets/LaunchPattern.svg Assets/LaunchPattern-Dark.svg "$APP/Contents/Resources/"
+cp Assets/MenuBarIcon.svg Assets/AppIcon.svg Assets/AppIcon-Dark.svg Assets/LaunchIcon.svg Assets/LaunchIcon-Dark.svg "$APP/Contents/Resources/"
 
 # App icon, light and dark (Figma: AppIcon.svg / AppIcon-Dark.svg). Each SVG is rendered edge to
 # edge (square tile; macOS applies its own icon shape) into an Icon Composer icon that picks the

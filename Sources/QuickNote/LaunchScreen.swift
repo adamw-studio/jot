@@ -57,10 +57,8 @@ struct LaunchScreen: View {
     }
 }
 
-/// The launch scribble (Figma "Vector 3 (Stroke)" 28-1768): an outlined pen stroke, rotated 120°
-/// and sitting a little below centre. `progress` draws it in like a pen: a thick round-capped line
-/// following the scribble's centre line is trimmed from 0 to `progress` and used as a mask, so the
-/// art appears stroke by stroke along the path it was drawn, starting at the top of the screen.
+/// The launch scribble (Figma "Vector 3 (Stroke)" 28-1761): an outlined pen stroke, rotated 120°
+/// and sitting a little below centre, faint on the background. `progress` draws it in like a pen.
 private struct LaunchPattern: View {
     let dark: Bool
     let progress: CGFloat
@@ -70,16 +68,22 @@ private struct LaunchPattern: View {
     /// How strongly the scribble shows. Figma has it at 2%; a touch more so it reads on screen.
     private static let opacity: Double = 0.035
 
+    /// Figma's fills along the art's height. Dark: the light ink gradient. Light: the dark ink
+    /// gradient over the light one, pre-composited into one fill.
+    private var ink: LinearGradient {
+        let size = ScribbleInk.artSize
+        let top = UnitPoint(x: 0.5, y: 90.95 / size.height), bottom = UnitPoint(x: 0.5, y: 766.9 / size.height)
+        return dark
+            ? LinearGradient(stops: [.init(color: .white.opacity(0.83), location: 0),
+                                     .init(color: Color(white: 0.96).opacity(0.9), location: 0.495),
+                                     .init(color: Color(white: 0.83), location: 1)], startPoint: top, endPoint: bottom)
+            : LinearGradient(colors: [Color(white: 0.04), Color(white: 0.14)], startPoint: top, endPoint: bottom)
+    }
+
     var body: some View {
-        Image(nsImage: LaunchPatternArt.image(dark: dark))
-            .resizable()
-            .frame(width: ScribblePen.artSize.width, height: ScribblePen.artSize.height)
-            .mask {
-                ScribblePen()
-                    .trim(from: 0, to: progress)
-                    .stroke(style: StrokeStyle(lineWidth: ScribblePen.width, lineCap: .round, lineJoin: .round))
-                    .blur(radius: 6)   // a soft nib rather than a hard-edged reveal
-            }
+        ScribbleInk(progress: progress)
+            .fill(ink)
+            .frame(width: ScribbleInk.artSize.width, height: ScribbleInk.artSize.height)
             .opacity(Self.opacity)
             .rotationEffect(.degrees(120))
             .offset(Self.offset)
@@ -90,60 +94,91 @@ private struct LaunchPattern: View {
     }
 }
 
-/// The centre line of the launch scribble, traced from the Figma outline (in the art's own
-/// 913.722×820.639 space, before rotation) in the order a pen would draw it. Stroked at `width`
-/// it covers the whole outlined shape, so trimming it reveals the art one stroke at a time.
-private struct ScribblePen: Shape {
+/// The scribble's outline, drawn up to `progress` along the pen's path. Every outline point knows
+/// how far along the pen it lies (`LaunchScribbleData`), so the drawn part is exactly the outline
+/// up to the pen, closed by a rounded nib across the stroke, and clipped to the outline: nothing
+/// ahead of the pen, or on a neighbouring stroke, shows early.
+private struct ScribbleInk: Shape {
     static let artSize = CGSize(width: 913.722, height: 820.639)
-    /// A little wider than the scribble's ~125pt stroke, so the finished mask covers it fully.
-    static let width: CGFloat = 160
+    var progress: CGFloat
 
-    private static let raw: [(CGFloat, CGFloat)] = [
-        (70, 720), (75, 560), (95, 380), (130, 230), (175, 110), (225, 70),
-        (265, 140), (262, 330), (255, 520), (265, 680), (290, 760),
-        (350, 680), (420, 500), (470, 330), (520, 190), (575, 120),
-        (605, 200), (595, 420), (600, 590), (640, 680),
-        (690, 620), (735, 450), (775, 310), (815, 275),
-        (855, 340), (870, 450), (860, 540),
-    ]
-    private static let points: [CGPoint] = raw.map { CGPoint(x: $0.0, y: $0.1) }
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private struct Side {
+        let points: [CGPoint]
+        let along: [CGFloat]
+
+        init(_ flat: [CGFloat]) {
+            var points: [CGPoint] = [], along: [CGFloat] = []
+            for i in stride(from: 0, to: flat.count - 2, by: 3) {
+                points.append(CGPoint(x: flat[i], y: flat[i + 1]))
+                along.append(flat[i + 2])
+            }
+            self.points = points
+            self.along = along
+        }
+
+        /// The last point at or before `t`, and the exact point at `t` between it and the next.
+        func front(_ t: CGFloat) -> (index: Int, point: CGPoint) {
+            var k = 0
+            while k + 1 < along.count, along[k + 1] <= t { k += 1 }
+            guard k + 1 < along.count, along[k + 1] > along[k] else { return (k, points[k]) }
+            let f = (t - along[k]) / (along[k + 1] - along[k]), a = points[k], b = points[k + 1]
+            return (k, CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f))
+        }
+    }
+
+    private static let sideA = Side(LaunchScribbleData.sideA)
+    private static let sideB = Side(LaunchScribbleData.sideB)
+
+    private static let outline: Path = {
+        var path = Path()
+        path.addLines(sideA.points + sideB.points.reversed())
+        path.closeSubpath()
+        return path
+    }()
 
     func path(in rect: CGRect) -> Path {
-        let sx = rect.width / Self.artSize.width, sy = rect.height / Self.artSize.height
-        let p = Self.points.map { CGPoint(x: rect.minX + $0.x * sx, y: rect.minY + $0.y * sy) }
-        // Smooth through the points: each point is the control for a curve between midpoints.
-        var path = Path()
-        path.move(to: p[0])
-        for i in 1..<p.count - 1 {
-            path.addQuadCurve(to: CGPoint(x: (p[i].x + p[i + 1].x) / 2, y: (p[i].y + p[i + 1].y) / 2), control: p[i])
+        let t = min(max(progress, 0), 1)
+        let scale = CGAffineTransform(translationX: rect.minX, y: rect.minY)
+            .scaledBy(x: rect.width / Self.artSize.width, y: rect.height / Self.artSize.height)
+        if t >= 1 { return Self.outline.applying(scale) }
+        guard t > 0 else { return Path() }
+
+        let a = Self.sideA, b = Self.sideB
+        let (ka, fa) = a.front(t), (kb, fb) = b.front(t)
+        var drawn = Path()
+        drawn.move(to: a.points[0])
+        drawn.addLines(Array(a.points[0...ka]) + [fa])
+        // The nib: a rounded front bulging forward, away from what's already drawn.
+        let mid = CGPoint(x: (fa.x + fb.x) / 2, y: (fa.y + fb.y) / 2)
+        let chord = hypot(fb.x - fa.x, fb.y - fa.y)
+        if chord > 0.5 {
+            var n = CGPoint(x: -(fb.y - fa.y) / chord, y: (fb.x - fa.x) / chord)
+            let behind = a.points[max(ka - 10, 0)]
+            if (behind.x - mid.x) * n.x + (behind.y - mid.y) * n.y > 0 { n = CGPoint(x: -n.x, y: -n.y) }
+            let r = chord / 2 * 0.8
+            drawn.addCurve(to: fb, control1: CGPoint(x: fa.x + n.x * r, y: fa.y + n.y * r),
+                           control2: CGPoint(x: fb.x + n.x * r, y: fb.y + n.y * r))
         }
-        path.addLine(to: p[p.count - 1])
-        return path
+        drawn.addLines([fb] + Array(b.points[0...kb]).reversed())
+        drawn.closeSubpath()
+        return Self.outline.intersection(drawn).applying(scale)
     }
 }
 
-/// The launch scribble art (Figma SVGs, bundled with the app).
-@MainActor
-private enum LaunchPatternArt {
-    private static var cache: [Bool: NSImage] = [:]
-
-    static func image(dark: Bool) -> NSImage {
-        if let image = cache[dark] { return image }
-        let name = dark ? "LaunchPattern-Dark" : "LaunchPattern"
-        let image = Bundle.main.url(forResource: name, withExtension: "svg").flatMap { NSImage(contentsOf: $0) } ?? NSImage()
-        cache[dark] = image
-        return image
-    }
-}
-
-/// The app icon art (Figma SVGs, bundled with the app), for drawing inside the app.
+/// The launch screen's icon: the app icon art cleaned up for drawing at 66pt (one tile fill and
+/// the scribble alone, see Assets/LaunchIcon*.svg), so no layer edges show as a rim or specks.
 @MainActor
 enum AppIconArt {
     private static var cache: [Bool: NSImage] = [:]
 
     static func image(dark: Bool) -> NSImage {
         if let image = cache[dark] { return image }
-        let name = dark ? "AppIcon-Dark" : "AppIcon"
+        let name = dark ? "LaunchIcon-Dark" : "LaunchIcon"
         let image = Bundle.main.url(forResource: name, withExtension: "svg").flatMap { NSImage(contentsOf: $0) }
             ?? NSApp.applicationIconImage
             ?? NSImage()
