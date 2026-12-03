@@ -314,6 +314,7 @@ struct SettingsButton: View {
     @AppStorage(AppearanceMode.storageKey) private var appearance: AppearanceMode = .light
     @Environment(NoteStore.self) private var store
     @AppStorage(GlobalHotKey.storageKey) private var shortcutEnabled = true
+    @AppStorage(MiniJotBubble.visibleKey) private var bubbleVisible = true
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
 
     var body: some View {
@@ -340,6 +341,10 @@ struct SettingsButton: View {
             entries.append(.item(DropdownItem(title: "Change Shortcut…", icon: "command") {
                 store.editingShortcut = true
             }))
+            entries.append(.item(DropdownItem(title: "Mini Jot on Screen Edge", icon: "circle.circle",
+                                              checked: bubbleVisible) {
+                bubbleVisible.toggle()
+            }))
             entries.append(.item(DropdownItem(title: "Launch at Login", icon: "power", checked: launchAtLogin) {
                 launchAtLogin = LaunchAtLogin.set(!launchAtLogin)
             }))
@@ -358,6 +363,7 @@ struct SettingsButton: View {
         .help(shortcutEnabled && GlobalHotKey.status.unavailable
               ? "Settings · \(GlobalHotKey.display) is used by another app" : "Settings")
         .onChange(of: shortcutEnabled) { GlobalHotKey.setEnabled(shortcutEnabled) }
+        .onChange(of: bubbleVisible) { MiniJotBubble.shared.setVisible(bubbleVisible) }
         .onAppear { launchAtLogin = LaunchAtLogin.isEnabled }
     }
 }

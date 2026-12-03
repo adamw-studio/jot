@@ -167,30 +167,33 @@ enum LaunchAtLogin {
     }
 }
 
-/// The Mini Jot card (⌥J). Built in AppKit and owned by the app, so it opens whether or not any
-/// SwiftUI window is open. It sits in the bottom-right corner of the screen with the pointer
-/// (27pt in from the right, 19pt up, as in Figma, kept clear of the Dock); Esc, the close button,
-/// clicking elsewhere or saving closes it. An unsent draft is kept for next time.
+/// The Mini Jot card. Built in AppKit and owned by the app, so it opens whether or not any SwiftUI
+/// window is open: from the edge tab, or from the quick capture shortcut in any app. It opens
+/// out of the tab's spot (level with it, 31pt in from that edge, kept on screen) and folds back
+/// into it. It takes the keyboard without bringing Jot forward; Esc, the close button, clicking
+/// elsewhere or saving closes it, and an unsent draft is kept for next time.
 @MainActor
 final class CapturePanel: NSObject, NSWindowDelegate {
     static let shared = CapturePanel()
     var store: NoteStore?
     private var panel: NSPanel?
     private let model = MiniJotModel()
-
-    private static let rightInset: CGFloat = 27
-    private static let bottomInset: CGFloat = 19
+    /// Bumped on every open, so a close animation that finishes late doesn't hide a newer card.
+    private var generation = 0
 
     private final class KeyablePanel: NSPanel {
         override var canBecomeKey: Bool { true }
     }
 
+    var isOpen: Bool { panel?.isVisible == true && model.shown }
+
     func toggle() {
-        if let panel, panel.isVisible { close() } else { show() }
+        if isOpen { close() } else { show() }
     }
 
     func show() {
         guard let store else { return }
+        generation += 1
         let host = NSHostingView(rootView: MiniJotView(model: model).environment(store))
         host.sizingOptions = []
         host.frame = NSRect(origin: .zero, size: MiniJotView.size)
@@ -212,25 +215,40 @@ final class CapturePanel: NSObject, NSWindowDelegate {
         }()
         panel.contentView = host
 
-        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        let bubble = MiniJotBubble.shared
+        let anchor = bubble.cardAnchor
+        let size = MiniJotView.size
+        let right = bubble.side == .right
+        var frame = NSRect(x: right ? anchor.x - size.width : anchor.x, y: anchor.y - size.height,
+                           width: size.width, height: size.height)
+        // Near the bottom (or top) of the screen, slide it up (or down) to stay fully visible.
+        let screen = NSScreen.screens.first { $0.frame.insetBy(dx: -40, dy: 0).contains(anchor) } ?? NSScreen.main
         if let visible = screen?.visibleFrame {
-            let size = MiniJotView.size
-            panel.setFrame(NSRect(x: visible.maxX - Self.rightInset - size.width,
-                                  y: visible.minY + Self.bottomInset,
-                                  width: size.width, height: size.height), display: true)
+            frame.origin.y = min(max(frame.minY, visible.minY + 8), visible.maxY - 8 - size.height)
+            frame.origin.x = min(max(frame.minX, visible.minX + 8), visible.maxX - 8 - size.width)
         }
+        panel.setFrame(frame, display: false)
+        model.anchor = right ? .topTrailing : .topLeading
         model.shown = false
+
         // Takes the keyboard without bringing Jot forward: the app you're in stays active (no jump
         // out of a full-screen app or to another Space) and gets focus back when the card closes.
         panel.makeKeyAndOrderFront(nil)
-        withAnimation(Motion.easeOut(0.24)) { model.shown = true }
+        bubble.setHidden(true, animated: true)
+        withAnimation(Motion.easeOut(0.32)) { model.shown = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) { [weak panel] in panel?.invalidateShadow() }
     }
 
     func close() {
-        guard let panel, panel.isVisible else { return }
-        model.shown = false
-        panel.orderOut(nil)
-        panel.contentView = nil
+        guard let panel, panel.isVisible, model.shown else { return }
+        let closing = generation
+        withAnimation(Motion.easeOut(0.2)) { model.shown = false }
+        MiniJotBubble.shared.setHidden(false, animated: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, self.generation == closing else { return }
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) { close() }

@@ -21,6 +21,11 @@ enum Entry {
             Snapshot.renderMiniJot(to: args[i + 1], mode: args.contains("--dark") ? .dark : .light, text: text)
             return
         }
+        // `QuickNote --snapshot-tab out.png [--left] [--dark]` renders Mini Jot's edge tab, out and tucked away.
+        if let i = args.firstIndex(of: "--snapshot-tab"), args.indices.contains(i + 1) {
+            Snapshot.renderTab(to: args[i + 1], side: args.contains("--left") ? .left : .right, dark: args.contains("--dark"))
+            return
+        }
         // `QuickNote --snapshot out.png [--dark] [--delete-first] [--trash]` renders the main window
         // offscreen (for checking the UI); --delete-first deletes the top note, --trash opens Recently Deleted,
         // --shortcut-modal opens the quick capture shortcut recorder.
@@ -64,6 +69,8 @@ struct QuickNoteApp: App {
         GlobalHotKey.action = { CapturePanel.shared.toggle() }
         let enabled = UserDefaults.standard.object(forKey: GlobalHotKey.storageKey) as? Bool ?? true
         GlobalHotKey.setEnabled(enabled)
+        // The Mini Jot bubble on the screen edge (can be turned off in Settings).
+        MiniJotBubble.shared.setVisible(UserDefaults.standard.object(forKey: MiniJotBubble.visibleKey) as? Bool ?? true)
     }
 
     var body: some Scene {

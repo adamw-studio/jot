@@ -62,6 +62,9 @@ enum Tokens {
     static let textSecondary = Color(light: rgb(0x000000, 0.5), dark: rgb(0xFFFFFF, 0.55)) // ✦/text/default/secondary
     static let textTertiary = Color(light: rgb(0x000000, 0.3), dark: rgb(0xFFFFFF, 0.35))  // ✦/text/default/tertiary
     static let iconSecondary = Color(light: rgb(0x000000, 0.5), dark: rgb(0xFFFFFF, 0.55)) // ✦/icon/default/secondary
+    /// A filled primary control (Mini Jot's send button) and the glyph on it.
+    static let bgInverse = Color(light: rgb(0x111111), dark: rgb(0xF5F5F5))             // ✦/bg/default/inverse
+    static let iconInverse = Color(light: rgb(0xFFFFFF), dark: rgb(0x111111))
     /// Focus indication: neutral system grey (adapts to light/dark), used for the border and ring.
     static let focus = Color(nsColor: .systemGray)
 
@@ -514,6 +517,25 @@ enum Snapshot {
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
         window.appearance = mode.nsAppearance
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+
+    /// Mini Jot's edge tab, out and tucked away, on a mid-grey "desktop" strip ending at the edge.
+    static func renderTab(to path: String, side: MiniJotBubble.Side, dark: Bool = false) {
+        _ = NSApplication.shared
+        let pair = HStack(spacing: 24) {
+            MiniJotBubble.preview(side: side, revealed: true, dark: dark)
+            MiniJotBubble.preview(side: side, revealed: false, dark: dark)
+        }
+        .padding(20)
+        .background(Color(white: dark ? 0.12 : 0.55))
+        let host = NSHostingView(rootView: pair)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
         host.cacheDisplay(in: host.bounds, to: rep)
