@@ -471,7 +471,12 @@ final class RichTextView: NoteTextView {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        tableHandles?.update(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        tableHandles?.update(at: point)
+        // Over a table handle the pointer is a hand, whatever the text under it.
+        if subviews.contains(where: { $0 is TableHandleView && !$0.isHidden && $0.frame.contains(point) }) {
+            NSCursor.pointingHand.set()
+        }
     }
 
     override func mouseExited(with event: NSEvent) {

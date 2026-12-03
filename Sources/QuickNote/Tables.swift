@@ -953,9 +953,13 @@ final class TableHandleView: NSView {
                                        owner: self))
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true
+        NSCursor.pointingHand.set()
+    }
     override func mouseExited(with event: NSEvent) { hovering = false }
-    override func cursorUpdate(with event: NSEvent) { NSCursor.arrow.set() }
+    /// A pointing hand: the handles are buttons.
+    override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
 
     override func draw(_ dirtyRect: NSRect) {
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: min(bounds.width, bounds.height) / 2,
