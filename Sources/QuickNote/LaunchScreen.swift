@@ -1,21 +1,29 @@
 import AppKit
 import SwiftUI
 
-/// Shown each time the app opens (Figma "Note Modal" 11-624): the window is a light 20% wash
-/// over the desktop, the app icon sits in the middle, and the name and year sit in the bottom
-/// corners. It holds briefly, then fades into the notes.
+/// Shown each time the app opens (Figma "Note Modal": dark 28-1645, light 28-1767): a flat
+/// secondary background with a faint scribble drawn across it, the app icon in the middle, and the
+/// name and credit in the bottom corners. The scribble draws itself in from top to bottom, then
+/// the screen fades into the notes.
 struct LaunchScreen: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
+    @State private var drawn: CGFloat = 0
+
+    /// How long the scribble takes to draw; MainWindowRoot holds the screen until it's done.
+    static let drawDuration: Double = 2.4
 
     private static let year = String(Calendar.current.component(.year, from: .now))
 
     var body: some View {
+        let dark = colorScheme == .dark
         ZStack {
-            Color(red: 230 / 255, green: 230 / 255, blue: 230 / 255, opacity: 0.2)   // ✦/bg/default/tertiary
+            Tokens.launchBg
 
-            Image(nsImage: AppIconArt.image(dark: colorScheme == .dark))
+            LaunchPattern(dark: dark, progress: reduceMotion ? 1 : drawn)
+
+            Image(nsImage: AppIconArt.image(dark: dark))
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 66, height: 66)
@@ -30,10 +38,10 @@ struct LaunchScreen: View {
                 HStack {
                     Text("Jot")
                     Spacer()
-                    Text(Self.year)
+                    Text("@AdamWeber / \(Self.year)")
                 }
-                .font(.bodyStrong)
-                .foregroundStyle(.white)   // ✦/text/default/inverse
+                .font(.bodyRegular)
+                .foregroundStyle(Tokens.text)   // ✦/text/default/default
                 .frame(height: 22)
                 .padding(.leading, 27)
                 .padding(.trailing, 29)
@@ -43,7 +51,61 @@ struct LaunchScreen: View {
         .ignoresSafeArea()
         .onAppear {
             withAnimation(Motion.easeOut(0.6)) { appeared = true }
+            withAnimation(.easeInOut(duration: Self.drawDuration)) { drawn = 1 }
         }
+    }
+}
+
+/// The launch scribble (Figma "Vector 3 (Stroke)" 28-1768): an outlined pen stroke, rotated 120°
+/// and sitting a little below centre. `progress` reveals it from the top down behind a soft edge,
+/// so it reads as being drawn in rather than wiped on.
+private struct LaunchPattern: View {
+    let dark: Bool
+    let progress: CGFloat
+
+    /// The art's size and placement in the 1040×690 Figma frame.
+    private static let size = CGSize(width: 913.722, height: 820.639)
+    private static let offset = CGSize(width: -0.22, height: 95.81)
+    /// Height of the soft leading edge of the reveal (the "pen tip").
+    private static let feather: CGFloat = 140
+
+    var body: some View {
+        Image(nsImage: LaunchPatternArt.image(dark: dark))
+            .resizable()
+            .frame(width: Self.size.width, height: Self.size.height)
+            .rotationEffect(.degrees(120))
+            .offset(Self.offset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .mask {
+                GeometryReader { proxy in
+                    let travel = proxy.size.height + Self.feather
+                    let solid = max(0, progress * travel - Self.feather)
+                    VStack(spacing: 0) {
+                        Rectangle().frame(height: solid)
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: Self.feather)
+                        Spacer(minLength: 0)
+                    }
+                    .offset(y: progress == 0 ? -Self.feather : 0)
+                }
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The launch scribble art (Figma SVGs, bundled with the app).
+@MainActor
+private enum LaunchPatternArt {
+    private static var cache: [Bool: NSImage] = [:]
+
+    static func image(dark: Bool) -> NSImage {
+        if let image = cache[dark] { return image }
+        let name = dark ? "LaunchPattern-Dark" : "LaunchPattern"
+        let image = Bundle.main.url(forResource: name, withExtension: "svg").flatMap { NSImage(contentsOf: $0) } ?? NSImage()
+        cache[dark] = image
+        return image
     }
 }
 
@@ -78,12 +140,13 @@ struct MainWindowRoot: View {
                     .transition(.opacity)
             }
         }
-        // Lets the launch screen show the desktop through the window (the notes view is opaque).
+        // A clear window background, so the rounded content defines the window shape.
         .background(TransparentWindow())
         .task {
             guard showingLaunchScreen else { return }
             Self.hasShownLaunchScreen = true
-            try? await Task.sleep(for: .seconds(1.3))
+            // Long enough for the scribble to finish drawing in, plus a beat to take it in.
+            try? await Task.sleep(for: .seconds(LaunchScreen.drawDuration + 0.4))
             withAnimation(Motion.easeOut(0.35)) { showingLaunchScreen = false }
         }
     }

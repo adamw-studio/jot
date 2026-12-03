@@ -56,6 +56,7 @@ enum NSTokens {
 enum Tokens {
     static let bg = Color(light: rgb(0xFFFFFF), dark: rgb(0x1E1E1E))                    // ✦/bg/default/default
     static let bgSecondary = Color(light: rgb(0xF5F5F5), dark: rgb(0x2C2C2C))           // ✦/bg/default/secondary
+    static let launchBg = Color(light: rgb(0xF5F5F5), dark: rgb(0x1E1E1E))              // ✦/bg/default/secondary (Figma launch screen)
     static let border = Color(light: rgb(0xE6E6E6), dark: rgb(0x3A3A3A))                // ✦/border/default/default
     static let text = Color(light: rgb(0x000000, 0.9), dark: rgb(0xFFFFFF, 0.9))        // ✦/text/default/default
     static let textSecondary = Color(light: rgb(0x000000, 0.5), dark: rgb(0xFFFFFF, 0.55)) // ✦/text/default/secondary
