@@ -372,8 +372,7 @@ struct RichTextEditor: NSViewRepresentable {
         func load(_ markdown: String) {
             guard let textView, let storage = textView.textStorage else { return }
             lastText = markdown
-            storage.setAttributedString(RichMarkdown.parse(markdown))
-            RichStyle.render(storage)
+            storage.setAttributedString(RichMarkdown.parse(markdown))   // styled by the storage delegate's render
             textView.typingAttributes = RichStyle.typingAttributes(
                 for: RichDocument.block(at: storage.length - 1, in: storage))
         }

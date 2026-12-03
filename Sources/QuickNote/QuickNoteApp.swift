@@ -44,6 +44,7 @@ enum Entry {
             TableSelfTest.run(snapshot: args[i + 1], mode: args.contains("--dark") ? .dark : .light)
             return
         }
+        if args.contains("--bench-switch") { SwitchBench.run(); return }
         QuickNoteApp.main()
     }
 }

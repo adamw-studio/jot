@@ -254,3 +254,41 @@ enum TableSelfTest {
         return nil
     }
 }
+
+// MARK: - Note switch timing (dev aid)
+
+/// `QuickNote --bench-switch` times what opening each saved note costs (read-only).
+@MainActor
+enum SwitchBench {
+    static func run() {
+        _ = NSApplication.shared
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("QuickNote", isDirectory: true)
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent("notes.json")),
+              let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return print("no notes") }
+        let bodies = array.compactMap { $0["body"] as? String }
+        func ms(_ start: CFAbsoluteTime) -> String { String(format: "%.1fms", (CFAbsoluteTimeGetCurrent() - start) * 1000) }
+        let repeats = CommandLine.arguments.contains("--loop") ? 8 : 1
+        for (i, body) in (Array(repeating: bodies, count: repeats).flatMap { $0 }).enumerated() {
+            var t = CFAbsoluteTimeGetCurrent()
+            let parsed = RichMarkdown.parse(body); let parse = ms(t)
+            t = CFAbsoluteTimeGetCurrent()
+            let storage = NSTextStorage(attributedString: parsed); RichStyle.render(storage); let render = ms(t)
+            t = CFAbsoluteTimeGetCurrent()
+            _ = RichMarkdown.serialize(storage); let serialize = ms(t)
+            // The whole editor, as a note switch builds it.
+            t = CFAbsoluteTimeGetCurrent()
+            var text = body
+            let host = NSHostingView(rootView: RichTextEditor(text: Binding(get: { text }, set: { text = $0 }), focusRequest: 0,
+                                                              formatter: RichFormatter(), selectionRect: .constant(nil))
+                .frame(width: 700, height: 700))
+            host.frame = NSRect(x: 0, y: 0, width: 700, height: 700)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+            let editor = ms(t)
+            print("note \(i): \((body as NSString).length) chars  parse \(parse)  render \(render)  serialize \(serialize)  editor \(editor)")
+        }
+    }
+}

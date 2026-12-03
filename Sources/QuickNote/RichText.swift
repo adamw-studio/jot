@@ -581,6 +581,8 @@ enum RichStyle {
         }
     }
 
+    private static var isRendering = false
+
     static func paragraphStyle(for block: BlockKind, indent: CGFloat) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         // Exact Figma line heights: 22pt for body and heading/small, 25pt for heading/medium.
@@ -599,6 +601,16 @@ enum RichStyle {
     /// Re-derives the whole body's appearance from its `qn*` attributes. Also makes each
     /// paragraph a single block type (the type of its first character).
     static func render(_ storage: NSTextStorage) {
+        // Every attribute set here is itself an edit, and the editor re-renders after each edit:
+        // without this guard and the batching below, one render set off hundreds more (a
+        // 4,000-character note took ~2s to open instead of ~15ms).
+        guard !isRendering else { return }
+        isRendering = true
+        storage.beginEditing()
+        defer {
+            storage.endEditing()   // (its processEditing calls back here and is skipped)
+            isRendering = false
+        }
         let s = storage.string as NSString
         guard s.length > 0 else { return }
         fitTableColumns(in: storage)
