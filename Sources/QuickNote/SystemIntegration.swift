@@ -61,14 +61,19 @@ enum LaunchAtLogin {
     }
 }
 
-/// The floating quick-capture panel (⌥J). Built in AppKit and owned by the app, so it opens
-/// whether or not any SwiftUI window is open. Spotlight-like: centred near the top of the
-/// screen; Esc, clicking elsewhere or saving closes it; it starts empty each time.
+/// The Mini Jot card (⌥J). Built in AppKit and owned by the app, so it opens whether or not any
+/// SwiftUI window is open. It sits in the bottom-right corner of the screen with the pointer
+/// (27pt in from the right, 19pt up, as in Figma, kept clear of the Dock); Esc, the close button,
+/// clicking elsewhere or saving closes it. An unsent draft is kept for next time.
 @MainActor
 final class CapturePanel: NSObject, NSWindowDelegate {
     static let shared = CapturePanel()
     var store: NoteStore?
     private var panel: NSPanel?
+    private let model = MiniJotModel()
+
+    private static let rightInset: CGFloat = 27
+    private static let bottomInset: CGFloat = 19
 
     private final class KeyablePanel: NSPanel {
         override var canBecomeKey: Bool { true }
@@ -80,11 +85,9 @@ final class CapturePanel: NSObject, NSWindowDelegate {
 
     func show() {
         guard let store else { return }
-        let root = QuickCaptureView(presentation: .panel)
-            .environment(store)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        let host = NSHostingView(rootView: root)
-        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let host = NSHostingView(rootView: MiniJotView(model: model).environment(store))
+        host.sizingOptions = []
+        host.frame = NSRect(origin: .zero, size: MiniJotView.size)
 
         let panel = panel ?? {
             let p = KeyablePanel(contentRect: host.frame, styleMask: [.borderless, .nonactivatingPanel],
@@ -94,30 +97,34 @@ final class CapturePanel: NSObject, NSWindowDelegate {
             p.backgroundColor = .clear
             p.isOpaque = false
             p.hasShadow = true
-            p.isMovableByWindowBackground = true
             p.hidesOnDeactivate = false
-            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            // On every Space and over full-screen apps; not part of ⌘` window cycling.
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             p.delegate = self
             self.panel = p
             return p
         }()
         panel.contentView = host
-        panel.setContentSize(host.fittingSize)
 
-        // Centred horizontally, a fifth of the way down the screen with the pointer: where Spotlight sits.
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let visible = screen?.visibleFrame {
-            let size = panel.frame.size
-            panel.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2,
-                                         y: visible.maxY - visible.height * 0.2 - size.height))
+            let size = MiniJotView.size
+            panel.setFrame(NSRect(x: visible.maxX - Self.rightInset - size.width,
+                                  y: visible.minY + Self.bottomInset,
+                                  width: size.width, height: size.height), display: true)
         }
-        NSApp.activate()
+        model.shown = false
+        // Takes the keyboard without bringing Jot forward: the app you're in stays active (no jump
+        // out of a full-screen app or to another Space) and gets focus back when the card closes.
         panel.makeKeyAndOrderFront(nil)
+        withAnimation(Motion.easeOut(0.24)) { model.shown = true }
     }
 
     func close() {
-        panel?.orderOut(nil)
-        panel?.contentView = nil
+        guard let panel, panel.isVisible else { return }
+        model.shown = false
+        panel.orderOut(nil)
+        panel.contentView = nil
     }
 
     func windowDidResignKey(_ notification: Notification) { close() }

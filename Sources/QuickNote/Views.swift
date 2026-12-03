@@ -1086,14 +1086,11 @@ private struct WithinWindowBlur: NSViewRepresentable {
     func updateNSView(_ nsView: BlurView, context: Context) {}
 }
 
-// MARK: - Quick capture (menu bar popover and ⌥J panel)
+// MARK: - Quick capture (menu bar popover)
 
 /// Capture a note without opening the main window. Same surfaces as the main window: the grey
 /// window background, a bordered white card to write in, 24pt controls and 30pt recent rows.
 struct QuickCaptureView: View {
-    enum Presentation { case menuBar, panel }
-    var presentation: Presentation = .menuBar
-
     @Environment(NoteStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     @State private var text = ""
@@ -1172,11 +1169,10 @@ struct QuickCaptureView: View {
         .background(Tokens.bgSecondary)
         .tint(Tokens.text)
         .onAppear {
-            if presentation == .menuBar { MainWindow.openAction = openWindow }
+            MainWindow.openAction = openWindow
             FieldEditingDismissal.allowFocus()
             focused = true
         }
-        .onExitCommand { if presentation == .panel { CapturePanel.shared.close() } }
     }
 
     private func save() {
@@ -1184,10 +1180,6 @@ struct QuickCaptureView: View {
         guard !body.isEmpty else { return }
         store.createNote(body: body, select: false)
         text = ""
-        if presentation == .panel {
-            CapturePanel.shared.close()
-            return
-        }
         withAnimation(Motion.easeOut(0.2)) { savedFlash = true }
         Task {
             try? await Task.sleep(for: .seconds(1.6))
@@ -1197,13 +1189,8 @@ struct QuickCaptureView: View {
 
     private func showMainWindow(select id: UUID?) {
         if let id { store.reveal(id) }
-        if presentation == .panel {
-            CapturePanel.shared.close()
-            MainWindow.show()
-        } else {
-            openWindow(id: "main")
-            NSApp.activate()
-        }
+        openWindow(id: "main")
+        NSApp.activate()
     }
 }
 

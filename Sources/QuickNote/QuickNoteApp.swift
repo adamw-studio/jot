@@ -15,6 +15,12 @@ enum Entry {
             Snapshot.renderCapture(to: args[i + 1], mode: args.contains("--dark") ? .dark : .light)
             return
         }
+        // `QuickNote --snapshot-mini out.png [--dark] [--text "…"]` renders the Mini Jot card (⌥J).
+        if let i = args.firstIndex(of: "--snapshot-mini"), args.indices.contains(i + 1) {
+            let text = args.firstIndex(of: "--text").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil } ?? ""
+            Snapshot.renderMiniJot(to: args[i + 1], mode: args.contains("--dark") ? .dark : .light, text: text)
+            return
+        }
         // `QuickNote --snapshot out.png [--dark] [--delete-first] [--trash]` renders the main window
         // offscreen (for checking the UI); --delete-first deletes the top note, --trash opens Recently Deleted.
         if let i = args.firstIndex(of: "--snapshot"), args.indices.contains(i + 1) {
@@ -50,7 +56,7 @@ struct QuickNoteApp: App {
         _store = State(initialValue: store)
         TextSelectionStyle.install()
         FieldEditingDismissal.install()
-        // ⌥J opens the capture panel from anywhere, with or without a window open.
+        // ⌥J opens the Mini Jot card from anywhere, with or without a window open.
         CapturePanel.shared.store = store
         GlobalHotKey.action = { CapturePanel.shared.toggle() }
         let enabled = UserDefaults.standard.object(forKey: GlobalHotKey.storageKey) as? Bool ?? true

@@ -519,6 +519,24 @@ enum Snapshot {
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
 
+    /// The Mini Jot card (⌥J) on its own; `text` fills the draft.
+    static func renderMiniJot(to path: String, mode: AppearanceMode, text: String = "") {
+        _ = NSApplication.shared
+        mode.apply()
+        let model = MiniJotModel()
+        model.text = text
+        model.shown = true
+        let host = NSHostingView(rootView: MiniJotView(model: model).environment(NoteStore()))
+        host.frame = NSRect(origin: .zero, size: MiniJotView.size)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.appearance = mode.nsAppearance
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+
     static func render(to path: String, mode: AppearanceMode = .light, fullScreen: Bool = false, focusSearch: Bool = false,
                        deleteFirst: Bool = false, showTrash: Bool = false) {
         _ = NSApplication.shared
