@@ -493,10 +493,10 @@ enum RichStyle {
     static func font(block: BlockKind, bold: Bool, italic: Bool, code: Bool) -> NSFont {
         let size = size(for: block)
         if code { return .monospacedSystemFont(ofSize: size - 1, weight: bold ? .semibold : .regular) }
-        // Headings and bold text are the 550 weight (SF Semibold); bold inside a heading goes one step up.
-        let weight: NSFont.Weight = block.isHeading ? (bold ? .bold : .semibold) : (bold ? .semibold : .regular)
-        let font = NSFont.systemFont(ofSize: size, weight: weight)
-        return italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font
+        // Headings (SF Pro Display) and bold text are the 550 weight; bold inside a heading goes one step up.
+        let type = type(for: block)
+        let weight = block.isHeading ? (bold ? JotFont.bold : JotFont.strong) : (bold ? JotFont.strong : JotFont.regular)
+        return JotFont.make(size: size, weight: weight, display: type.display, italic: italic)
     }
 
     /// Space above a heading, on the 4pt grid: more above bigger headings, so each heading sits
@@ -546,9 +546,9 @@ enum RichStyle {
         pattern: #"[⌃⌥⇧⌘]+(?:Return|Space|Tab|Delete|Esc|[A-Z0-9](?![a-z])|[↩⌫⌦↑↓←→⇥⎋]+)?"#)
     /// Room between a key chip and the text around it (the chip's 6pt sides sit inside it).
     nonisolated static let keyChipGap: CGFloat = 5
-    static let keyChipFont = NSFont.systemFont(ofSize: 11, weight: .regular)
+    static let keyChipFont = TypeScale.bodyMedium.nsFont()
 
-    /// Shortcuts in the text get the key-chip look (Figma "Quick Notes" 27-1636): 11pt regular
+    /// Shortcuts in the text get the key-chip look (Figma "Quick Notes" 27-1636): body/medium
     /// in tertiary grey, drawn on a chip by `NoteLayoutManager`, with extra space either side.
     /// Bold around a shortcut (as in **⌘N**) only changes the saved Markdown, not the chip.
     private static func markShortcutKeys(in storage: NSTextStorage) {
@@ -573,7 +573,7 @@ enum RichStyle {
             storage.removeAttribute(.backgroundColor, range: r)
             storage.removeAttribute(.strikethroughStyle, range: r)
             storage.addAttributes([.qnKeys: color.rawValue,
-                                   .font: bold ? NSFont.systemFont(ofSize: 11, weight: .semibold) : keyChipFont,
+                                   .font: bold ? TypeScale.bodyMedium.nsFont(strong: true) : keyChipFont,
                                    .foregroundColor: color.textColor, .kern: 0.055], range: r)
             // Kerning after a character widens the space that follows it: before the chip (on
             // the character in front) and after it (on its last character).

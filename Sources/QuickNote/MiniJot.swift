@@ -115,7 +115,7 @@ struct MiniJotView: View {
     // MARK: Editor
 
     private var editor: some View {
-        let font = Font.system(size: Self.type.size)
+        let font = Self.type.font
         return VStack(alignment: .trailing, spacing: 12) {
             TextEditor(text: $model.text)
                 .font(font)

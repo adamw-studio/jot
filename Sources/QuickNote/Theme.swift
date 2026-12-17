@@ -37,47 +37,51 @@ enum NSTokens {
     private static func dynamic(_ light: NSColor, _ dark: NSColor) -> NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light }
     }
-    static let text = dynamic(rgb(0x000000, 0.9), rgb(0xFFFFFF, 0.9))
-    static let textSecondary = dynamic(rgb(0x000000, 0.5), rgb(0xFFFFFF, 0.55))
-    static let textTertiary = dynamic(rgb(0x000000, 0.3), rgb(0xFFFFFF, 0.35))
+    static let text = dynamic(rgb(0x2D2B28), rgb(0xF0EEEB))
+    static let textSecondary = dynamic(rgb(0x625F59), rgb(0xBCB9B6))
+    static let textTertiary = dynamic(rgb(0x000000, 0.3), rgb(0xFFFFFF, 0.4))
     static let codeBackground = dynamic(rgb(0x000000, 0.05), rgb(0xFFFFFF, 0.08))
-    static let bg = dynamic(rgb(0xFFFFFF), rgb(0x1E1E1E))
-    static let border = dynamic(rgb(0xE6E6E6), rgb(0x3A3A3A))
+    static let bg = dynamic(rgb(0xFBFAF7), rgb(0x2B2B2C))
+    static let border = dynamic(rgb(0xE9E6DF), rgb(0x3C3C3D))
     /// A table's header row: the `tile` fill.
     static let tableHeader = dynamic(rgb(0x000000, 0.045), rgb(0xFFFFFF, 0.06))
     /// A shortcut's key chip in note text: the `tile` fill, as in `ShortcutKeys`.
     static let keyChip = dynamic(rgb(0x000000, 0.045), rgb(0xFFFFFF, 0.06))
     /// A table handle under the pointer or with its menu open: `rowHover`.
-    static let handleActive = dynamic(rgb(0xEDEDED), rgb(0x333333))
+    static let handleActive = dynamic(rgb(0xF0EFEC), rgb(0x292929))
 }
 
-/// Design tokens from the Quick Notes Figma file (variables on the "Note Modal" frame).
-/// Light values are Figma's; the file has no dark mode, so dark values mirror the same roles.
+/// Colour tokens from Foundation UI-2 › Colors: light is the "Warm Parchment" mode, dark is
+/// "Charcoal Ink". Names in the comments are the Figma variables.
 enum Tokens {
-    static let bg = Color(light: rgb(0xFFFFFF), dark: rgb(0x1E1E1E))                    // ✦/bg/default/default
-    static let bgSecondary = Color(light: rgb(0xF5F5F5), dark: rgb(0x2C2C2C))           // ✦/bg/default/secondary
-    static let launchBg = Color(light: rgb(0xF5F5F5), dark: rgb(0x1E1E1E))              // ✦/bg/default/secondary (Figma launch screen)
-    static let border = Color(light: rgb(0xE6E6E6), dark: rgb(0x3A3A3A))                // ✦/border/default/default
-    static let text = Color(light: rgb(0x000000, 0.9), dark: rgb(0xFFFFFF, 0.9))        // ✦/text/default/default
-    static let textSecondary = Color(light: rgb(0x000000, 0.5), dark: rgb(0xFFFFFF, 0.55)) // ✦/text/default/secondary
-    static let textTertiary = Color(light: rgb(0x000000, 0.3), dark: rgb(0xFFFFFF, 0.35))  // ✦/text/default/tertiary
-    static let iconSecondary = Color(light: rgb(0x000000, 0.5), dark: rgb(0xFFFFFF, 0.55)) // ✦/icon/default/secondary
+    static let bg = Color(light: rgb(0xFBFAF7), dark: rgb(0x2B2B2C))                    // ✦/bg/default/default
+    static let bgSecondary = Color(light: rgb(0xF7F6F3), dark: rgb(0x222222))           // ✦/bg/default/secondary
+    static let launchBg = bgSecondary                                                   // ✦/bg/default/secondary (Figma launch screen)
+    static let border = Color(light: rgb(0xE9E6DF), dark: rgb(0x3C3C3D))                // ✦/border/default/default
+    static let borderStrong = Color(light: rgb(0x908C85), dark: rgb(0x7D7D80))          // ✦/border/default/strong
+    static let text = Color(light: rgb(0x2D2B28), dark: rgb(0xF0EEEB))                  // ✦/text/default/default
+    static let textSecondary = Color(light: rgb(0x625F59), dark: rgb(0xBCB9B6))         // ✦/text/default/secondary
+    static let textTertiary = Color(light: rgb(0x000000, 0.3), dark: rgb(0xFFFFFF, 0.4)) // ✦/text/default/tertiary
+    static let iconSecondary = Color(light: rgb(0x625F59), dark: rgb(0xBCB9B6))         // ✦/icon/default/secondary
     /// A filled primary control (Mini Jot's send button) and the glyph on it.
     static let bgInverse = Color(light: rgb(0x111111), dark: rgb(0xF5F5F5))             // ✦/bg/default/inverse
-    static let iconInverse = Color(light: rgb(0xFFFFFF), dark: rgb(0x111111))
+    static let iconInverse = Color(light: rgb(0xFFFFFF), dark: rgb(0x000000, 0.9))      // ✦/icon/default/inverse
+    /// Destructive fills (a confirmed delete) and destructive menu items.
+    static let danger = Color(light: rgb(0xF24822), dark: rgb(0xE03E1A))                // ✦/bg/danger/default
+    static let textDanger = Color(light: rgb(0xDC3412), dark: rgb(0xFCA397))            // ✦/text/danger/default
     /// Focus indication: neutral system grey (adapts to light/dark), used for the border and ring.
     static let focus = Color(nsColor: .systemGray)
 
-    // Sidebar list on the translucent sidebar material.
-    static let rowSelected = Color(light: rgb(0xE6E6E6), dark: rgb(0x3A3A3A))      // ✦/bg/default/tertiary
-    static let rowHover = Color(light: rgb(0xEDEDED), dark: rgb(0x333333))
+    // Sidebar list on the secondary background.
+    static let rowSelected = Color(light: rgb(0xEAE9E6), dark: rgb(0x2F2F2F))      // ✦/bg/default/active
+    static let rowHover = Color(light: rgb(0xF0EFEC), dark: rgb(0x292929))         // ✦/bg/default/hover-light
     static let separator = Color(light: rgb(0x000000, 0.08), dark: rgb(0xFFFFFF, 0.08))
     // Group tiles in the sidebar grid.
     static let tile = Color(light: rgb(0x000000, 0.045), dark: rgb(0xFFFFFF, 0.06))
     static let tileHover = Color(light: rgb(0x000000, 0.07), dark: rgb(0xFFFFFF, 0.09))
     static let tileActive = Color(light: rgb(0x000000, 0.11), dark: rgb(0xFFFFFF, 0.14))
     /// A control raised out of a `tile` well (the format bar's "on" pill).
-    static let raised = Color(light: rgb(0xFFFFFF), dark: rgb(0x4A4A4A))
+    static let raised = Color(light: rgb(0xFBFAF7), dark: rgb(0x3A3939))           // ✦/bg/default/default · ✦/bg/default/pressed
 
     /// Text selection highlight: a light neutral wash rather than the strong tint-derived grey.
     static let selection = NSColor(name: nil) { appearance in
@@ -90,8 +94,8 @@ enum Tokens {
     static let spacer3: CGFloat = 8                     // Spacers/spacer-3
     static let radiusL: CGFloat = 13                    // Radius/radius-l
 
-    /// body/large and heading/small: 13pt type on an exact 22pt line. TextKit adds line spacing
-    /// below each line, so this is 22 minus the font's own line height (about 6.5pt for SF).
+    /// body/large and heading/small: 14pt type on an exact 22pt line. TextKit adds line spacing
+    /// below each line, so this is 22 minus the font's own line height.
     static let bodyLineSpacing: CGFloat = TypeScale.bodyLarge.lineSpacing
 }
 
@@ -186,52 +190,91 @@ enum KeyColor: String, CaseIterable, Identifiable {
     }
 }
 
-/// The type tokens from Figma (Foundation UI-2 › Typography), set in SF Pro rather than Inter.
-/// Sizes, line heights and letter spacing are Figma's; letter spacing there is a percentage of
-/// the size. Weights: Inter 450 → SF Regular; Inter 550 → SF Medium for interface labels and
-/// SF Semibold in note text, where it has to stand out from 13pt body copy.
+/// The type tokens from Figma (Foundation UI-2 › Typography): headings in SF Pro Display, copy
+/// in SF Pro. Sizes, line heights, weights and letter spacing are the design system's; letter
+/// spacing there is a percentage of the size. SF is a variable font, so the 450 (default) and
+/// 550 (strong, headings) weights are set exactly rather than rounded to Regular or Semibold.
 struct TypeScale {
     let size: CGFloat
     let lineHeight: CGFloat
     /// Letter spacing in points.
     let kern: CGFloat
+    /// Weight on SF's 1–1000 axis (Figma font/weight/*).
+    let weight: CGFloat
+    /// SF Pro Display (headings) rather than SF Pro Text (copy).
+    let display: Bool
 
-    init(size: CGFloat, lineHeight: CGFloat, tracking percent: CGFloat) {
+    init(size: CGFloat, lineHeight: CGFloat, tracking percent: CGFloat, weight: CGFloat = JotFont.regular, display: Bool = false) {
         self.size = size
         self.lineHeight = lineHeight
         kern = size * percent / 100
+        self.weight = weight
+        self.display = display
     }
 
-    static let headingDisplay = TypeScale(size: 48, lineHeight: 56, tracking: -3)
-    static let headingLarge = TypeScale(size: 24, lineHeight: 32, tracking: -3)
-    static let headingMedium = TypeScale(size: 15, lineHeight: 25, tracking: -0.5)
-    static let headingSmall = TypeScale(size: 13, lineHeight: 22, tracking: -0.25)
-    static let bodyLarge = TypeScale(size: 13, lineHeight: 22, tracking: -0.25)
-    static let bodyMedium = TypeScale(size: 11, lineHeight: 16, tracking: 0.5)
+    static let headingDisplay = TypeScale(size: 48, lineHeight: 56, tracking: -3, weight: JotFont.strong, display: true)
+    static let headingLarge = TypeScale(size: 24, lineHeight: 32, tracking: -1.7, weight: JotFont.strong, display: true)
+    static let headingMedium = TypeScale(size: 16, lineHeight: 25, tracking: -0.5, weight: JotFont.strong, display: true)
+    static let headingSmall = TypeScale(size: 14, lineHeight: 22, tracking: -0.25, weight: JotFont.strong, display: true)
+    static let bodyLarge = TypeScale(size: 14, lineHeight: 22, tracking: -0.25)
+    static let bodyMedium = TypeScale(size: 12, lineHeight: 16, tracking: 0.5)
     static let bodySmall = TypeScale(size: 9, lineHeight: 14, tracking: 0.5)
+
+    /// This style at its own weight, or the strong (550) weight.
+    func nsFont(strong: Bool = false, italic: Bool = false) -> NSFont {
+        JotFont.make(size: size, weight: strong ? max(weight, JotFont.strong) : weight, display: display, italic: italic)
+    }
+
+    var font: Font { Font(nsFont()) }
+    var strongFont: Font { Font(nsFont(strong: true)) }
 
     /// The spacing TextKit needs below a line of `font` to make it exactly `lineHeight` tall.
     func lineSpacing(for font: NSFont) -> CGFloat {
         max(lineHeight - Self.naturalLineHeight(font), 0)
     }
 
-    var lineSpacing: CGFloat { lineSpacing(for: .systemFont(ofSize: size)) }
+    var lineSpacing: CGFloat { lineSpacing(for: nsFont()) }
 
     static func naturalLineHeight(_ font: NSFont) -> CGFloat {
         NSLayoutManager().defaultLineHeight(for: font)
     }
 }
 
+/// SF Pro at the design system's exact weights, through the system font's variation axes
+/// (weight 1–1000, optical size 17–96). Display pins the optical size to SF Pro Display's end of
+/// the range; copy leaves it at the point size, which is SF Pro Text below 20pt.
+enum JotFont {
+    static let regular: CGFloat = 450   // font/weight/default
+    static let strong: CGFloat = 550    // font/weight/strong, font/weight/heavy
+    static let bold: CGFloat = 650      // one step above strong, for bold inside a heading
+
+    private static let weightAxis = NSNumber(value: 0x7767_6874)   // 'wght'
+    private static let opticalAxis = NSNumber(value: 0x6F70_737A)  // 'opsz'
+
+    static func make(size: CGFloat, weight: CGFloat, display: Bool = false, italic: Bool = false) -> NSFont {
+        var descriptor = NSFont.systemFont(ofSize: size).fontDescriptor
+        // Italic first: converting afterwards would drop the variation.
+        if italic { descriptor = descriptor.withSymbolicTraits(.italic) }
+        var axes: [NSNumber: CGFloat] = [weightAxis: weight]
+        if display { axes[opticalAxis] = 96 }
+        descriptor = descriptor.addingAttributes([.variation: axes])
+        return NSFont(descriptor: descriptor, size: size) ?? .systemFont(ofSize: size)
+    }
+}
+
 extension Font {
-    // Figma specifies Inter at weight 550 / 450; SF Pro at medium / regular is the closest system match.
-    static let headingLarge = Font.system(size: TypeScale.headingLarge.size, weight: .medium)   // heading/large
-    static let headingMedium = Font.system(size: TypeScale.headingMedium.size, weight: .medium) // heading/medium
-    static let headingSmall = Font.system(size: TypeScale.headingSmall.size, weight: .medium)   // heading/small
-    static let bodyStrong = Font.system(size: TypeScale.bodyLarge.size, weight: .medium)       // body/large/strong
-    static let bodyRegular = Font.system(size: TypeScale.bodyLarge.size, weight: .regular)     // body/large/regular
-    static let bodyMedium = Font.system(size: TypeScale.bodyMedium.size, weight: .regular)     // body/medium/regular
-    static let bodySmall = Font.system(size: TypeScale.bodySmall.size, weight: .regular)       // body/small/regular
+    static let headingDisplay = TypeScale.headingDisplay.font                  // heading/display
+    static let headingLarge = TypeScale.headingLarge.font                      // heading/large
+    static let headingMedium = TypeScale.headingMedium.font                    // heading/medium
+    static let headingSmall = TypeScale.headingSmall.font                      // heading/small
+    static let bodyStrong = TypeScale.bodyLarge.strongFont                     // body/large/strong
+    static let bodyRegular = TypeScale.bodyLarge.font                          // body/large/regular
+    static let bodyMedium = TypeScale.bodyMedium.font                          // body/medium/regular
+    static let bodyMediumStrong = TypeScale.bodyMedium.strongFont              // body/medium/strong
+    static let bodySmall = TypeScale.bodySmall.font                            // body/small/regular
+    static let bodySmallStrong = TypeScale.bodySmall.strongFont                // body/small/strong
     static let listTitle = bodyRegular
+    static let listTitleStrong = bodyStrong
     static let listMeta = bodyMedium
 }
 
@@ -342,7 +385,7 @@ struct FocusGuard: NSViewRepresentable {
 
 // MARK: - Shortcut keys
 
-/// A keyboard shortcut shown as a small key chip (Figma "Quick Notes" 27-1636): 11pt keys in
+/// A keyboard shortcut shown as a small key chip (Figma "Quick Notes" 27-1636): 12pt keys in
 /// tertiary grey, 6pt corners, 6 × 2pt padding, 16pt line. Figma fills it with bg/secondary;
 /// the translucent `tile` shade matches that on the card and menus and still shows on grey
 /// surfaces (the capture panel) and highlighted menu rows.
@@ -354,7 +397,7 @@ struct ShortcutKeys: View {
 
     var body: some View {
         Text(keys)
-            .font(.system(size: 11, weight: .regular))
+            .font(.bodyMedium)
             .tracking(0.055)
             .foregroundStyle(Tokens.textTertiary)
             .lineLimit(1)
@@ -413,7 +456,7 @@ struct PressableButtonStyle: ButtonStyle {
 
 // MARK: - Buttons
 
-/// Compact text button (24pt, 8pt corners, 13pt medium) on the same scale as the icon buttons.
+/// Compact text button (24pt, 8pt corners, body/large/strong) on the same scale as the icon buttons.
 /// `prominent` fills it with the text colour for the one primary action in a view (Save, Group).
 /// `destructive` fills it red for a confirmed delete.
 struct CompactButtonStyle: ButtonStyle {
@@ -435,14 +478,15 @@ private struct CompactButtonBody: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         configuration.label
-            .font(.system(size: 13, weight: .medium))
+            .font(.bodyStrong)
+            .tracking(TypeScale.bodyLarge.kern)
             .foregroundStyle(destructive ? .white : (prominent ? Tokens.bg : Tokens.text))
             .padding(.horizontal, 10)
             .frame(height: 24)
             .background(
                 shape.fill(
                     destructive
-                        ? Color(nsColor: .systemRed).opacity(configuration.isPressed ? 0.75 : (hovering ? 0.88 : 1))
+                        ? Tokens.danger.opacity(configuration.isPressed ? 0.75 : (hovering ? 0.88 : 1))
                         : prominent
                         ? Tokens.text.opacity(configuration.isPressed ? 0.75 : (hovering ? 0.85 : 1))
                         : (configuration.isPressed ? Tokens.rowSelected : (hovering ? Tokens.rowHover : Tokens.bg))

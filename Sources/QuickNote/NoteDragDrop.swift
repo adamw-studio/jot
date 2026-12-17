@@ -45,7 +45,7 @@ struct NoteDragPreview: View {
                 .lineLimit(1)
             if count > 1 {
                 Text("\(count)")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.bodyMediumStrong)
                     .foregroundStyle(Tokens.bg)
                     .padding(.horizontal, 6)
                     .frame(height: 16)

@@ -32,7 +32,7 @@ final class NoteLayoutManager: NSLayoutManager {
     /// keys, 20pt tall (16pt line + 2pt padding) centred on the keys' capitals, 6pt corners.
     private func drawKeyChips(forCharacterRange characters: NSRange, at origin: NSPoint) {
         guard let storage = textStorage, let container = textContainers.first else { return }
-        let font = NSFont.systemFont(ofSize: 11, weight: .regular)   // RichStyle.keyChipFont
+        let font = TypeScale.bodyMedium.nsFont()   // RichStyle.keyChipFont
         storage.enumerateAttribute(.qnKeys, in: characters) { value, range, _ in
             guard let name = value as? String else { return }
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
@@ -188,7 +188,7 @@ class NoteTextView: NSTextView {
 
 // MARK: - Title
 
-/// The note title: a single-line text view (24pt, tracking -0.72) sharing the body's selection
+/// The note title: a single-line text view (heading/large) sharing the body's selection
 /// drawing. Return or Tab moves on to the body via `onSubmit`.
 struct TitleEditor: NSViewRepresentable {
     @Binding var text: String
@@ -198,7 +198,7 @@ struct TitleEditor: NSViewRepresentable {
     var focusRequest: Int
     var onSubmit: () -> Void
 
-    static let font = NSFont.systemFont(ofSize: 24, weight: .bold)
+    static let font = TypeScale.headingLarge.nsFont()   // heading/large, SF Pro Display
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -236,7 +236,7 @@ struct TitleEditor: NSViewRepresentable {
 
     private static func style(_ view: NSTextView, isDefault: Bool) {
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: font, .kern: -0.72,
+            .font: font, .kern: TypeScale.headingLarge.kern,
             .foregroundColor: isDefault ? NSTokens.textSecondary : NSTokens.text,
         ]
         view.typingAttributes = attributes

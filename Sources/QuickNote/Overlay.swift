@@ -296,12 +296,12 @@ private struct DropdownRow: View {
             if let icon = item.icon {
                 Image(systemName: icon)
                     .font(.system(size: 12))
-                    .foregroundStyle(item.tint ?? (item.destructive ? Color(nsColor: .systemRed) : Tokens.textSecondary))
+                    .foregroundStyle(item.tint ?? (item.destructive ? Tokens.textDanger : Tokens.textSecondary))
                     .frame(width: 16)
             }
             Text(item.title)
                 .font(.bodyRegular)
-                .foregroundStyle(item.destructive ? Color(nsColor: .systemRed) : Tokens.text)
+                .foregroundStyle(item.destructive ? Tokens.textDanger : Tokens.text)
                 .lineLimit(1)
             Spacer(minLength: 16)
             if let shortcut = item.shortcut {

@@ -605,7 +605,7 @@ struct ActiveGroupHeader: View {
         HStack(spacing: 8) {
             GroupBadge(group: group, size: 16)
             Text(group.name)
-                .font(.listTitle.weight(.medium))
+                .font(.listTitleStrong)
                 .foregroundStyle(Tokens.text)
                 .lineLimit(1)
             Text("\(count)")
@@ -746,7 +746,7 @@ struct TrashList: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("Recently Deleted")
-                    .font(.listTitle.weight(.medium))
+                    .font(.listTitleStrong)
                     .foregroundStyle(Tokens.text)
                     .lineLimit(1)
                 Text("\(store.trash.count)")
@@ -836,8 +836,8 @@ struct DeletedNoteView: View {
                 .frame(height: Layout.iconButton)
 
                 Text(item.note.title.isEmpty ? EditorView.defaultTitle : item.note.title)
-                    .font(.headingLarge.weight(.bold))   // same weight as the editable title
-                    .tracking(-0.72)
+                    .font(.headingLarge)   // same as the editable title
+                    .tracking(TypeScale.headingLarge.kern)
                     .foregroundStyle(item.note.title.isEmpty ? Tokens.textTertiary : Tokens.text)
                     .lineLimit(1)
                     .frame(height: 32)

@@ -217,7 +217,7 @@ private struct BlockMenu: View {
                     .foregroundStyle(Tokens.textSecondary)
                     .frame(width: 14)
                 Text(formatter.block.label)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.bodyStrong)
                     .foregroundStyle(Tokens.text)
                     .lineLimit(1)
                 Spacer(minLength: 2)
