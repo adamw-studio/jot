@@ -73,6 +73,7 @@ struct ContentView: View {
             .ignoresSafeArea()
         }
         .background(FocusGuard())
+        .background(WindowChrome())
         .background {
             // Clicking empty space ends text editing, as in native apps (AppKit keeps a text field
             // focused through clicks on non-focusable areas otherwise).
@@ -87,6 +88,43 @@ struct ContentView: View {
         .onChange(of: appearance, initial: true) { appearance.apply() }
         .modifier(ProvideOpenWindow())
         .background(NoteListKeys())
+    }
+}
+
+/// Puts the traffic lights on the window's 12pt grid, as in Figma (Jot 72-294): 12pt from the
+/// left edge, centred 20pt from the top, level with the editor card's top edge. An empty toolbar
+/// in the compact unified style gives exactly that with the native buttons (the plain hidden
+/// title bar leaves them 9pt in, centred at 16pt). Full screen has no traffic lights, so the
+/// toolbar comes off there and leaves no empty band.
+struct WindowChrome: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Attacher() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    final class Attacher: NSView {
+        private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window, window.styleMask.contains(.titled) else { return }
+            Self.attach(to: window)
+            let center = NotificationCenter.default
+            observers.append(center.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { window.toolbar = nil }
+            })
+            observers.append(center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { Self.attach(to: window) }
+            })
+        }
+
+        private static func attach(to window: NSWindow) {
+            guard !window.styleMask.contains(.fullScreen) else { return }
+            if window.toolbar == nil { window.toolbar = NSToolbar(identifier: "JotWindowChrome") }
+            window.toolbarStyle = .unifiedCompact
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+        }
     }
 }
 
