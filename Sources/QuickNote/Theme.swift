@@ -176,18 +176,26 @@ enum KeyColor: String, CaseIterable, Identifiable {
     /// The swatch shown in menus.
     var swatch: Color { paletteIndex.map(GroupPalette.color) ?? Tokens.textTertiary }
 
-    /// The chip's text: tertiary grey, or the colour itself.
-    var textColor: NSColor { paletteIndex.map { NSColor(GroupPalette.color($0)) } ?? NSTokens.textTertiary }
+    /// The chip's text: tertiary grey, or the colour itself. One object per colour, so restyling
+    /// the note sees an unchanged chip as unchanged.
+    var textColor: NSColor { Self.textColors[self] ?? NSTokens.textTertiary }
 
     /// The chip's fill: the light tile, or a soft wash of the colour.
-    var fillColor: NSColor {
-        guard let index = paletteIndex else { return NSTokens.keyChip }
-        let base = NSColor(GroupPalette.color(index))
-        return NSColor(name: nil) { appearance in
-            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            return base.withAlphaComponent(dark ? 0.22 : 0.12)
+    var fillColor: NSColor { Self.fillColors[self] ?? NSTokens.keyChip }
+
+    private static let textColors: [KeyColor: NSColor] = Dictionary(uniqueKeysWithValues: allCases.compactMap { key in
+        key.paletteIndex.map { (key, NSColor(GroupPalette.color($0))) }
+    })
+
+    private static let fillColors: [KeyColor: NSColor] = Dictionary(uniqueKeysWithValues: allCases.compactMap { key in
+        key.paletteIndex.map { index in
+            let base = NSColor(GroupPalette.color(index))
+            return (key, NSColor(name: nil) { appearance in
+                let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                return base.withAlphaComponent(dark ? 0.22 : 0.12)
+            })
         }
-    }
+    })
 }
 
 /// The type tokens from Figma (Foundation UI-2 › Typography): headings in SF Pro Display, copy
@@ -235,9 +243,16 @@ struct TypeScale {
 
     var lineSpacing: CGFloat { lineSpacing(for: nsFont()) }
 
+    /// Measured once per font: it takes a throwaway layout manager, and the editor asks on every keystroke.
     static func naturalLineHeight(_ font: NSFont) -> CGFloat {
-        NSLayoutManager().defaultLineHeight(for: font)
+        let key = "\(font.fontName)|\(font.pointSize)" as NSString
+        if let cached = lineHeights.object(forKey: key) { return CGFloat(cached.doubleValue) }
+        let height = NSLayoutManager().defaultLineHeight(for: font)
+        lineHeights.setObject(NSNumber(value: Double(height)), forKey: key)
+        return height
     }
+
+    private static let lineHeights = NSCache<NSString, NSNumber>()
 }
 
 /// SF Pro at the design system's exact weights, through the system font's variation axes
@@ -251,7 +266,19 @@ enum JotFont {
     private static let weightAxis = NSNumber(value: 0x7767_6874)   // 'wght'
     private static let opticalAxis = NSNumber(value: 0x6F70_737A)  // 'opsz'
 
+    /// One font object per style, so restyling the note re-uses identical fonts (cheap to build,
+    /// and equal fonts leave the text's layout alone).
+    private static let cache = NSCache<NSString, NSFont>()
+
     static func make(size: CGFloat, weight: CGFloat, display: Bool = false, italic: Bool = false) -> NSFont {
+        let key = "\(size)|\(weight)|\(display)|\(italic)" as NSString
+        if let font = cache.object(forKey: key) { return font }
+        let font = build(size: size, weight: weight, display: display, italic: italic)
+        cache.setObject(font, forKey: key)
+        return font
+    }
+
+    private static func build(size: CGFloat, weight: CGFloat, display: Bool, italic: Bool) -> NSFont {
         var descriptor = NSFont.systemFont(ofSize: size).fontDescriptor
         // Italic first: converting afterwards would drop the variation.
         if italic { descriptor = descriptor.withSymbolicTraits(.italic) }

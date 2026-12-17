@@ -130,11 +130,16 @@ class NoteTextView: NSTextView {
     /// just below the baseline, instead of AppKit's full line box (which includes descender
     /// space and line spacing, so the cursor hung low).
     override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
-        super.drawInsertionPoint(in: caretRect(for: rect), color: NSTokens.text, turnedOn: flag)
+        // Erasing (blink-off, or the cursor moving away): AppKit passes the old cursor's line box.
+        // Clear all of it. The cursor drawn there may belong to a selection that has since moved,
+        // so its slimmer rect can't be worked out again from the current selection; doing that
+        // left ghost cursors behind in empty space.
+        guard flag else { return super.drawInsertionPoint(in: rect, color: color, turnedOn: false) }
+        super.drawInsertionPoint(in: caretRect(for: rect), color: NSTokens.text, turnedOn: true)
     }
 
     func caretRect(for rect: NSRect) -> NSRect {
-        guard let layout = layoutManager, let storage = textStorage else { return rect }
+        guard let layout = layoutManager, let storage = textStorage, let container = textContainer else { return rect }
         let index = selectedRange().location
         let length = storage.length
         // The font the cursor sits in: the character before it, else the one after, else typing attributes.
@@ -147,7 +152,11 @@ class NoteTextView: NSTextView {
         var baseline = rect.minY + font.ascender
         let onEmptyLastLine = index == length && (length == 0 || (string as NSString).character(at: length - 1) == 10)
         if !onEmptyLastLine, layout.numberOfGlyphs > 0 {
-            let glyph = layout.glyphIndexForCharacter(at: min(index, length - 1))
+            // The line the cursor is drawn on, found from the rect itself: at the end of a wrapped
+            // line the selection index belongs to the next line, and measuring that one put the
+            // cursor's top below its bottom (a 1pt, invisible cursor).
+            let origin = textContainerOrigin
+            let glyph = layout.glyphIndex(for: NSPoint(x: rect.midX - origin.x, y: rect.midY - origin.y), in: container)
             let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             // An empty line (a blank paragraph, an empty table cell) holds only its newline, whose
             // reported location is the bottom of the line box, not the baseline: the cursor sank
@@ -432,7 +441,7 @@ struct RichTextEditor: NSViewRepresentable {
 
         nonisolated func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
                                      range editedRange: NSRange, changeInLength delta: Int) {
-            MainActor.assumeIsolated { RichStyle.render(textStorage) }
+            MainActor.assumeIsolated { RichStyle.render(textStorage, editedRange: editedRange) }
         }
 
         func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {

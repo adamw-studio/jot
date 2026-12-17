@@ -522,7 +522,7 @@ enum RichStyle {
     }
 
     /// A table cell: body text (the header row in secondary grey) in the cell's layout block.
-    private static func renderCell(_ range: NSRange, table: JotTable, row: Int, column: Int, in storage: NSTextStorage) {
+    private static func renderCell(_ range: NSRange, table: JotTable, row: Int, column: Int, in storage: NSMutableAttributedString) {
         storage.removeAttribute(.strikethroughStyle, range: range)
         storage.removeAttribute(.backgroundColor, range: range)
         storage.addAttributes([.qnBlock: BlockKind.table.rawValue, .qnTableCell: table,
@@ -551,7 +551,7 @@ enum RichStyle {
     /// Shortcuts in the text get the key-chip look (Figma "Quick Notes" 27-1636): body/medium
     /// in tertiary grey, drawn on a chip by `NoteLayoutManager`, with extra space either side.
     /// Bold around a shortcut (as in **⌘N**) only changes the saved Markdown, not the chip.
-    private static func markShortcutKeys(in storage: NSTextStorage) {
+    private static func markShortcutKeys(in storage: NSMutableAttributedString) {
         let s = storage.string as NSString
         let whole = NSRange(location: 0, length: s.length)
         storage.removeAttribute(.qnKeys, range: whole)
@@ -589,7 +589,18 @@ enum RichStyle {
 
     private static var isRendering = false
 
+    /// Built once per block type and indent; the note is restyled on every keystroke.
+    private static var paragraphStyles: [String: NSParagraphStyle] = [:]
+
     static func paragraphStyle(for block: BlockKind, indent: CGFloat) -> NSParagraphStyle {
+        let key = "\(block.rawValue)|\(indent)"
+        if let style = paragraphStyles[key] { return style }
+        let style = makeParagraphStyle(for: block, indent: indent)
+        paragraphStyles[key] = style
+        return style
+    }
+
+    private static func makeParagraphStyle(for block: BlockKind, indent: CGFloat) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         // Exact Figma line heights: 22pt for body and heading/small, 25pt for heading/medium.
         style.lineSpacing = type(for: block).lineSpacing(for: font(block: block, bold: false, italic: false, code: false))
@@ -606,20 +617,50 @@ enum RichStyle {
 
     /// Re-derives the whole body's appearance from its `qn*` attributes. Also makes each
     /// paragraph a single block type (the type of its first character).
-    static func render(_ storage: NSTextStorage) {
+    ///
+    /// Runs after every edit, given the edited range. A paragraph's look depends only on its own
+    /// text, so only the paragraphs the edit touched are restyled (the whole note when there's
+    /// no range, or when the note has a table, whose cells are numbered across paragraphs). The
+    /// styling is worked out on a detached copy, and only runs whose attributes actually changed
+    /// are written back: every attribute write makes AppKit lay that text out again, and
+    /// restyling the whole note in place on each keystroke made typing lag in long notes.
+    static func render(_ storage: NSTextStorage, editedRange: NSRange? = nil) {
         // Every attribute set here is itself an edit, and the editor re-renders after each edit:
         // without this guard and the batching below, one render set off hundreds more (a
         // 4,000-character note took ~2s to open instead of ~15ms).
         guard !isRendering else { return }
         isRendering = true
-        storage.beginEditing()
-        defer {
-            storage.endEditing()   // (its processEditing calls back here and is skipped)
-            isRendering = false
+        defer { isRendering = false }
+        let whole = NSRange(location: 0, length: storage.length)
+        guard whole.length > 0 else { return }
+        fitTableColumns(in: storage)
+        // Fitting columns changes the table objects in place, which an attribute comparison can't
+        // see: with a table in the note, write every run back as before so its layout updates.
+        let hasTables = !TableText.spans(in: storage, touching: whole).isEmpty
+        var range = whole
+        if let edited = editedRange, !hasTables {
+            let start = min(max(edited.location, 0), whole.length)
+            let clamped = NSRange(location: start, length: min(max(edited.length, 0), whole.length - start))
+            range = (storage.string as NSString).paragraphRange(for: clamped)
         }
+        guard range.length > 0 else { return }
+        let styled = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
+        style(styled)
+        storage.beginEditing()
+        defer { storage.endEditing() }   // (its processEditing calls back here and is skipped)
+        styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { wanted, run, _ in
+            let target = NSRange(location: run.location + range.location, length: run.length)
+            if hasTables { return storage.setAttributes(wanted, range: target) }
+            storage.enumerateAttributes(in: target) { current, part, _ in
+                if !(current as NSDictionary).isEqual(to: wanted) { storage.setAttributes(wanted, range: part) }
+            }
+        }
+    }
+
+    /// The styling pass itself, on a copy of the note's text (no layout attached).
+    private static func style(_ storage: NSMutableAttributedString) {
         let s = storage.string as NSString
         guard s.length > 0 else { return }
-        fitTableColumns(in: storage)
         var currentTable: JotTable?
         var cellIndex = 0
         for paragraph in RichDocument.paragraphs(in: s, touching: NSRange(location: 0, length: s.length)) {
