@@ -59,6 +59,10 @@ enum BlockKind: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
+    /// The types offered in the format bar and right-click menu. Checklists, quotes and tables
+    /// still load and save, so notes that have them are kept, but they aren't offered for now.
+    static let offered: [BlockKind] = [.text, .heading1, .heading2, .heading3, .bullet, .numbered]
+
     var label: String {
         switch self {
         case .text: "Text"
@@ -96,9 +100,7 @@ enum BlockKind: String, CaseIterable, Identifiable {
         case .heading3: "⌥⌘3"
         case .numbered: "⇧⌘7"
         case .bullet: "⇧⌘8"
-        case .checklist: "⇧⌘9"
-        case .table: "⌥⌘T"
-        case .quote: nil
+        case .checklist, .quote, .table: nil
         }
     }
 

@@ -190,12 +190,12 @@ private struct BlockMenu: View {
 
     private static let shortcuts: [BlockKind: String] = [
         .text: "⌥⌘0", .heading1: "⌥⌘1", .heading2: "⌥⌘2", .heading3: "⌥⌘3",
-        .numbered: "⇧⌘7", .bullet: "⇧⌘8", .checklist: "⇧⌘9", .table: "⌥⌘T",
+        .numbered: "⇧⌘7", .bullet: "⇧⌘8",
     ]
 
     var body: some View {
         DropdownTrigger(id: "block", minWidth: 200, style: { _ in PressableButtonStyle(scale: 0.97) }) {
-            var entries: [DropdownEntry] = BlockKind.allCases.map { kind in
+            var entries: [DropdownEntry] = BlockKind.offered.map { kind in
                 .item(DropdownItem(title: kind.label, icon: kind.symbol, shortcut: Self.shortcuts[kind],
                                    checked: formatter.block == kind) {
                     formatter.setBlock(kind)

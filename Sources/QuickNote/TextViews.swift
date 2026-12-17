@@ -529,8 +529,6 @@ final class RichTextView: NoteTextView {
         case ([.command, .option], "3"): formatter.setBlock(.heading3)
         case ([.command, .shift], "7"), ([.command, .shift], "&"): formatter.setBlock(.numbered)
         case ([.command, .shift], "8"), ([.command, .shift], "*"): formatter.setBlock(.bullet)
-        case ([.command, .shift], "9"), ([.command, .shift], "("): formatter.setBlock(.checklist)
-        case ([.command, .option], "t"), ([.command, .option], "†"): formatter.setBlock(.table)
         default: return super.performKeyEquivalent(with: event)
         }
         return true

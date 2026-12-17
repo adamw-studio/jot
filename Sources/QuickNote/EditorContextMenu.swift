@@ -90,7 +90,7 @@ enum EditorContextMenu {
             entries.append(item("Delete Table", "trash", nil, destructive: true) { TableEditing.deleteTable(span, in: textView) })
         } else {
             entries.append(.header("Turn into"))
-            for kind in BlockKind.allCases {
+            for kind in BlockKind.offered {
                 entries.append(item(kind.label, kind.symbol, kind.shortcut, checked: formatter.block == kind) { formatter.setBlock(kind) })
             }
         }
