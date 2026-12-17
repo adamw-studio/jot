@@ -252,6 +252,10 @@ enum RichMarkdown {
         (.italic, regex(#"(?<![_\w])_(?![_\s])(.+?)(?<![_\s])_(?![_\w])"#)),
     ]
 
+    /// Tables are switched off for now: pipe tables in saved notes show as their plain text
+    /// lines and are saved back exactly as they were. Set to true to bring tables back.
+    static var tablesEnabled = false
+
     /// Markdown → rich text (formatting as `qn*` attributes; Markdown symbols removed).
     static func parse(_ markdown: String) -> NSAttributedString {
         let result = NSMutableAttributedString()
@@ -259,7 +263,7 @@ enum RichMarkdown {
         var i = 0
         while i < lines.count {
             // A pipe table takes several lines; its cells always end in a newline.
-            if let (table, used) = parseTable(lines, at: i) {
+            if tablesEnabled, let (table, used) = parseTable(lines, at: i) {
                 result.append(table)
                 i += used
                 continue
@@ -399,7 +403,7 @@ enum RichMarkdown {
         if s.length > 0, s.character(at: s.length - 1) == 10 { lines.append(""); tableLine.append(false) }   // a trailing empty line
         // Text that would read as part of a table (a line with pipes above a "---|---" line, or
         // right after a table) gets its pipes escaped.
-        for k in lines.indices where !tableLine[k] && lines[k].contains("|") {
+        for k in lines.indices where tablesEnabled && !tableLine[k] && lines[k].contains("|") {
             let afterTable = k > 0 && tableLine[k - 1]
             let aboveDelimiter = k + 1 < lines.count && !tableLine[k + 1] && isDelimiterRow(lines[k + 1])
             if afterTable || aboveDelimiter { lines[k] = escapePipes(lines[k]) }

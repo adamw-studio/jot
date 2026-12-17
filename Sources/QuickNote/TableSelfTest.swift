@@ -18,6 +18,12 @@ enum TableSelfTest {
     static func run(snapshot path: String, mode: AppearanceMode) {
         _ = NSApplication.shared
         mode.apply()
+        // With tables switched off (the app today), every saved note, tables included, must
+        // come back exactly as it was, and no table is drawn.
+        RichMarkdown.tablesEnabled = false
+        tablesOff()
+        RichMarkdown.tablesEnabled = true
+        defer { RichMarkdown.tablesEnabled = false }
         roundTrips()
         savedNotes()
         editing(snapshot: path, mode: mode)
@@ -61,6 +67,34 @@ enum TableSelfTest {
         check(TableText.table(at: parsed.length - 1, in: parsed) == nil, "text after table is not a cell")
         // Pipes in plain text that aren't a table stay text.
         check(TableText.table(at: 0, in: RichMarkdown.parse("a | b\nnext")) == nil, "pipe line without delimiter is text")
+    }
+
+    private static func tablesOff() {
+        let sample = "Intro\n\n| Key | What it does |\n| --- | --- |\n| Tab | Next cell |\n\nAfter"
+        let parsed = RichMarkdown.parse(sample)
+        var cells = 0
+        parsed.enumerateAttribute(.qnTableCell, in: NSRange(location: 0, length: parsed.length)) { v, _, _ in if v != nil { cells += 1 } }
+        check(cells == 0, "tables off: a pipe table shows as plain lines", "\(cells) table cells")
+        check(roundTrip(sample) == sample, "tables off: a pipe table saves back unchanged", roundTrip(sample))
+        var changed = 0
+        let bodies = savedBodies()
+        for body in bodies where roundTrip(body) != body { changed += 1 }
+        check(changed == 0, "tables off: every saved note loads unchanged (\(bodies.count) notes)", "\(changed) notes changed")
+    }
+
+    private static func savedBodies() -> [String] {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("QuickNote", isDirectory: true)
+        var bodies: [String] = []
+        for name in ["notes.json", "trash.json"] {
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)),
+                  let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { continue }
+            for entry in array {
+                if let body = entry["body"] as? String { bodies.append(body) }
+                if let note = entry["note"] as? [String: Any], let body = note["body"] as? String { bodies.append(body) }
+            }
+        }
+        return bodies
     }
 
     /// Every saved note (and deleted note) must come back exactly as it was, unless it already
